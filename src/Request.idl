@@ -1,0 +1,298 @@
+-- Trellis.Request: what a client asked, and the ways to read it.
+--
+--   param "id" r           -- a capture of the route, `/users/:id`, decoded
+--   queryParam "page" r    -- `?page=2`, decoded
+--   header "accept" r      -- whatever its case
+--   cookie "session" r
+--   jsonBody r             -- Ok of the JSON, or Err of why not
+--
+-- Every reader answers `Maybe` or `Result`, so a handler says what to do when
+-- something is not there; `Trellis.Halt`'s `need` and `needOk` turn that into
+-- an early answer.
+
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Json as J
+use Std.Json (Json)
+use Std.Http as Http
+use Std.Bool (not)
+use Std.Num.Int (max)
+use Std.Tuple (fst, snd)
+use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength)
+use Trellis.Url as Url
+use Trellis.Url (byteAt)
+
+-- A request. `path` and `query` are as the client wrote them, escapes and
+-- all; `params` are the route's captures, decoded, `rawParams` the same as
+-- they were sent, and `remote` is the client's address, where the server
+-- knows it. Read them with `requestMethod`, `requestPath` and the rest.
+@pub
+record Request = {
+  method : String,
+  path : String,
+  query : String,
+  headers : Vector (String, String),
+  body : Array UInt8,
+  params : Vector (String, String),
+  rawParams : Vector (String, String),
+  remote : String
+  }
+
+@pub
+requestMethod : (r : Request) -> String
+requestMethod r = r.method
+
+@pub
+requestPath : (r : Request) -> String
+requestPath r = r.path
+
+@pub
+requestQuery : (r : Request) -> String
+requestQuery r = r.query
+
+@pub
+requestHeaders : (r : Request) -> Vector (String, String)
+requestHeaders r = r.headers
+
+@pub
+requestBody : (r : Request) -> Array UInt8
+requestBody r = r.body
+
+-- The route's captures, decoded.
+@pub
+captures : (r : Request) -> Vector (String, String)
+captures r = r.params
+
+-- The route's captures, as they were sent.
+@pub
+rawCaptures : (r : Request) -> Vector (String, String)
+rawCaptures r = r.rawParams
+
+-- The client's address, where the server knows it.
+@pub
+remoteAddress : (r : Request) -> String
+remoteAddress r = r.remote
+
+-- `r` with the captures `ps`, decoded, in place of those it had.
+@pub
+withCaptures : (ps : Vector (String, String)) -> (r : Request) -> Request
+withCaptures ps r = { r | params = ps }
+
+-- `r` with the captures `ps`, as sent, in place of those it had.
+@pub
+withRawCaptures : (ps : Vector (String, String)) -> (r : Request) -> Request
+withRawCaptures ps r = { r | rawParams = ps }
+
+-- A request of every part: what the server makes of what it read.
+@pub
+requestOf
+   : (method : String)
+  -> (path : String)
+  -> (query : String)
+  -> (headers : Vector (String, String))
+  -> (body : Array UInt8)
+  -> (remote : String)
+  -> Request
+requestOf method path query headers body remote =
+  Request { method = method, path = path, query = query, headers = headers, body = body, params = V.empty, rawParams = V.empty, remote = remote }
+
+-- A request for `method` of `target`, `/path?query`, with no headers and no
+-- body: what a test hands a handler, with `withBody` and `withRequestHeader`
+-- for the rest.
+@pub
+request : (method : String) -> (target : String) -> Request
+request method target =
+  case S.indexOf "?" target of
+    Just i -> requestOf method (S.take target i) (S.drop target (i + 1)) V.empty bytesEmpty ""
+    Nothing -> requestOf method target "" V.empty bytesEmpty ""
+
+@pub
+withBody : (body : String) -> (r : Request) -> Request
+withBody body r = { r | body = stringToBytes body }
+
+@pub
+withRequestHeader : (name : String) -> (value : String) -> (r : Request) -> Request
+withRequestHeader name value r = { r | headers = V.pushBack r.headers (name, value) }
+
+-- --- the route's captures ----------------------------------------------------
+
+-- The capture called `name`: `/users/:id` captures `id`, and a trailing `*`
+-- captures `*`.
+@pub
+param : (name : String) -> (r : Request) -> Maybe String
+param name r = Url.lookup name r.params
+
+-- The capture called `name`, if it is a whole number written the one way
+-- `Trellis.Url.wholeNumber` takes: no sign but `-`, no leading zeros, and no
+-- more than eighteen digits, so it fits an `Int`. It is read as it was sent,
+-- so `%31` is not `1`, as it is not for a route's `:name:int`. A capture
+-- the router did not record as sent -- one a test put in the captures -- is
+-- read from those.
+@pub
+paramInt : (name : String) -> (r : Request) -> Maybe Int
+paramInt name r =
+  case Url.lookup name r.rawParams of
+    Just raw -> Url.wholeNumber raw
+    Nothing ->
+      case param name r of
+        Just v -> Url.wholeNumber v
+        Nothing -> Nothing
+
+-- --- the query string --------------------------------------------------------
+
+-- Every `name=value` of the query, decoded, in order.
+@pub
+queryParams : (r : Request) -> Vector (String, String)
+queryParams r = Url.pairs r.query
+
+-- The first query parameter called `name`.
+@pub
+queryParam : (name : String) -> (r : Request) -> Maybe String
+queryParam name r = Url.lookup name (queryParams r)
+
+-- Every value of the query parameters called `name`: `?tag=a&tag=b`.
+@pub
+queryAll : (name : String) -> (r : Request) -> Vector String
+queryAll name r = V.map snd (V.filter (\(p : (String, String)) -> fst p == name) (queryParams r))
+
+-- --- headers -----------------------------------------------------------------
+
+-- The first header called `name`, whatever its case.
+@pub
+header : (name : String) -> (r : Request) -> Maybe String
+header name r = Http.header name r.headers
+
+-- The media type the body is said to be, in small letters and without its
+-- parameters: `application/json` of `Application/JSON; charset=utf-8`.
+@pub
+contentType : (r : Request) -> String
+contentType r =
+  case header "Content-Type" r of
+    Just v -> S.toLower (S.trim (V.getOr "" (V.fromList (S.split ";" v)) 0))
+    Nothing -> ""
+
+-- --- cookies -----------------------------------------------------------------
+
+-- Every cookie the request carries, as `name=value` pairs, the values
+-- decoded. A name is taken as it was sent, never decoded: `%73=x` is not a
+-- cookie called `s`, and so cannot stand in for one, nor for a `__Host-`
+-- cookie a browser guards.
+@pub
+cookies : (r : Request) -> Vector (String, String)
+cookies r = V.concatMap cookiesOf r.headers
+
+cookiesOf : (h : (String, String)) -> Vector (String, String)
+cookiesOf h =
+  if S.toLower (fst h) != "cookie"
+    then V.empty
+    else V.concatMap cookieOf (V.fromList (S.split ";" (snd h)))
+
+cookieOf : (part : String) -> Vector (String, String)
+cookieOf part =
+  let
+    p = S.trim part
+  in case S.indexOf "=" p of
+    Just i ->
+      V.singleton (S.trim (S.take p i), Url.decodeSegment (unquote (S.trim (S.drop p (i + 1)))))
+    Nothing -> V.empty
+
+-- A cookie's value may be written in double quotes.
+unquote : (v : String) -> String
+unquote v =
+  if S.byteLength v >= 2 and S.startsWith "\"" v and S.endsWith "\"" v
+    then S.slice v 1 (S.byteLength v - 1)
+    else v
+
+-- The first cookie called `name`.
+@pub
+cookie : (name : String) -> (r : Request) -> Maybe String
+cookie name r = Url.lookup name (cookies r)
+
+-- --- the body ----------------------------------------------------------------
+
+@pub
+bodyText : (r : Request) -> String
+bodyText r = bytesToString r.body
+
+-- The fields of a form sent `application/x-www-form-urlencoded`, decoded, in
+-- order. `Err` if the body is said to be something else.
+@pub
+form : (r : Request) -> Result String (Vector (String, String))
+form r =
+  let
+    t = contentType r
+  in if t != "application/x-www-form-urlencoded"
+    then Err ("expected a form (Content-Type: application/x-www-form-urlencoded), not `" ++ shown t ++ "`")
+    else Ok (Url.pairs (bodyText r))
+
+-- The first field of the form called `name`; `Nothing` too if the body is
+-- not a form.
+@pub
+formField : (name : String) -> (r : Request) -> Maybe String
+formField name r =
+  case form r of
+    Ok fields -> Url.lookup name fields
+    Err why -> Nothing
+
+-- The body as JSON. `Err` says why not, in words a client can be shown: the
+-- body is said to be something else, it is empty, it is nested deeper than
+-- `jsonDepth` arrays and objects, or where it stops being JSON. A type ending
+-- `+json` is JSON too.
+@pub
+jsonBody : (r : Request) -> Result String Json
+jsonBody r = jsonBodyWithin jsonDepth r
+
+-- How deep `jsonBody` lets arrays and objects nest.
+@pub
+jsonDepth : Int
+jsonDepth = 512
+
+-- `jsonBody`, letting arrays and objects nest `most` deep. The depth is found
+-- by a scan of the bytes before anything is parsed, so a body of a million
+-- `[` costs a scan, and is refused.
+@pub
+jsonBodyWithin : (most : Int) -> (r : Request) -> Result String Json
+jsonBodyWithin most r =
+  let
+    t = contentType r
+  in if t != "application/json" and not (S.endsWith "+json" t)
+    then Err ("expected JSON (Content-Type: application/json), not `" ++ shown t ++ "`")
+    else if bytesLength r.body == 0
+      then Err "expected JSON, but the body is empty"
+      else if nesting r.body 0 0 0 False most > most
+        then Err ("the JSON is nested more than " ++ showInt most ++ " deep")
+        else case J.parse (bodyText r) of
+          Ok v -> Ok v
+          Err why -> Err ("the body is not JSON: " ++ why)
+
+-- The deepest `b` nests arrays and objects, outside strings, from `i`, or
+-- something over `most` as soon as it is known to be.
+@terminating
+nesting
+   : (b : Array UInt8)
+  -> (i : Int)
+  -> (depth : Int)
+  -> (deepest : Int)
+  -> (inString : Bool)
+  -> (most : Int)
+  -> Int
+nesting b i depth deepest inString most =
+  if i >= bytesLength b or deepest > most
+    then deepest
+    else let
+      c = byteAt b i
+    in if inString
+      then (if c == 92
+        then nesting b (i + 2) depth deepest True most
+        else nesting b (i + 1) depth deepest (c != 34) most)
+      else if c == 34
+        then nesting b (i + 1) depth deepest True most
+        else if c == 91 or c == 123
+          then nesting b (i + 1) (depth + 1) (max deepest (depth + 1)) False most
+          else if c == 93 or c == 125
+            then nesting b (i + 1) (depth - 1) deepest False most
+            else nesting b (i + 1) depth deepest False most
+
+shown : (t : String) -> String
+shown t = if S.isEmpty t then "nothing" else t

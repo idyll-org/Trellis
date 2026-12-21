@@ -1,0 +1,17 @@
+-- What the tests share.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+-- `s`, `n` times over, in a number of joins that grows as `n`'s logarithm:
+-- `Std.String.repeat` takes time that grows as the square of what it makes.
+@pub
+@terminating
+repeat : (s : String) -> (n : Int) -> String
+repeat s n =
+  if n <= 0 then "" else let h = repeat s (n / 2) in if n % 2 == 0 then h ++ h else h ++ h ++ s
+
+-- A list as a vector.
+@pub
+vec : {a : Type} -> (xs : List a) -> Vector a
+vec xs = V.fromList xs

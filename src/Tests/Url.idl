@@ -1,0 +1,88 @@
+-- Percent-escapes, pairs and segments.
+
+use Std.Test (assertEq)
+use Trellis.Tests.Support (repeat)
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Trellis.Url (decodeSegment, decodeQuery, encode, pairs, segments, wholeNumber)
+
+@test
+escapesAreDecodedAndAPlusIsASpaceOnlyInAQuery : () -> () ! Test
+escapesAreDecodedAndAPlusIsASpaceOnlyInAQuery u =
+  let
+    a = assertEq (decodeSegment "a%20b+c") "a b+c" "a segment keeps its +"
+  in let
+    b = assertEq (decodeQuery "a%20b+c") "a b c" "a query's + is a space"
+  in assertEq (decodeSegment "caf%C3%A9") "café" "escapes are bytes of UTF-8"
+
+@test
+aPercentThatIsNotAnEscapeIsKept : () -> () ! Test
+aPercentThatIsNotAnEscapeIsKept u =
+  let
+    a = assertEq (decodeQuery "100%") "100%" "at the end"
+  in let
+    b = assertEq (decodeQuery "%zz") "%zz" "not hexadecimal"
+  in assertEq (decodeQuery "%4") "%4" "one digit"
+
+@test
+encodingIsWhatDecodingReadsBack : () -> () ! Test
+encodingIsWhatDecodingReadsBack u =
+  let
+    s = "a b/c;d=e&f\r\ng%é~"
+  in let
+    a = assertEq (decodeSegment (encode s)) s "round trip"
+  in assertEq (encode "a b;\r\n") "a%20b%3B%0D%0A" "everything but the unreserved"
+
+@test
+pairsAreDecodedInOrderRepeatsAndAll : () -> () ! Test
+pairsAreDecodedInOrderRepeatsAndAll u =
+  assertEq
+    (pairs "a=1&b=x+y&c&&a=2&d=%3D%26")
+    (V.fromList #[("a", "1"), ("b", "x y"), ("c", ""), ("a", "2"), ("d", "=&")])
+    "pairs"
+
+@test
+aPathIsSegments : () -> () ! Test
+aPathIsSegments u =
+  let
+    a = assertEq (segments "/") V.empty "the root"
+  in let
+    b = assertEq (segments "/a/b") (V.fromList #["a", "b"]) "two"
+  in assertEq (segments "/a/") (V.fromList #["a", ""]) "a trailing slash"
+
+@test
+aLongRunOfEscapesIsDecodedInOnePass : () -> () ! Test
+aLongRunOfEscapesIsDecodedInOnePass u =
+  let
+    s = repeat "%41+" 200000
+  in let
+    a = assertEq (S.byteLength (decodeQuery s)) 400000 "decoded"
+  in assertEq (S.byteLength (encode (repeat " " 200000))) 600000 "encoded"
+
+@test
+aWholeNumberIsWrittenOneWay : () -> () ! Test
+aWholeNumberIsWrittenOneWay u =
+  let
+    a =
+      assertEq (L.map wholeNumber #["0", "42", "-7", "999999999999999999"]) #[
+        Just 0,
+        Just 42,
+        Just (0 - 7),
+        Just 999999999999999999
+      ] "taken"
+  in assertEq
+    (L.filter (\(s : String) -> wholeNumber s != Nothing) #[
+      "",
+      "-",
+      "-0",
+      "007",
+      "+1",
+      " 1",
+      "1 ",
+      "1e3",
+      "9999999999999999999",
+      "%31"
+    ])
+    Nil
+    "refused"

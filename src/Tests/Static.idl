@@ -1,0 +1,173 @@
+-- Files from a directory, and the names that are not looked for.
+
+use Std.Test (assertEq, assert)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Std.Tuple (fst, snd)
+use Trellis.Request.*
+use Trellis.Response.*
+use Trellis.Router.*
+use Trellis.Static (serveDir, safeParts, contentType)
+use Trellis.Tests.Support (vec)
+
+-- A directory of files under `target`, from where the tests were started,
+-- and a secret beside it, for one test.
+site : (name : String) -> String ! {Fs, Process | e}
+site name =
+  let
+    dir = M.withDefault "." (getEnv "PWD") ++ "/target/trellis-tests/" ++ name
+  in let
+    a = removeDirAll dir
+  in let
+    b = createDirAll (dir ++ "/public/sub")
+  in let
+    c = writeString (dir ++ "/secret.txt") "the secret"
+  in let
+    d = writeString (dir ++ "/public/index.html") "<h1>home</h1>"
+  in let
+    e = writeString (dir ++ "/public/style.css") "body {}"
+  in let
+    f = writeString (dir ++ "/public/sub/index.html") "<h1>sub</h1>"
+  in let g = writeString (dir ++ "/public/.env") "TOKEN=1" in dir
+
+fetch : (dir : String) -> (target : String) -> (Int, String, String) ! {Fs, Process | e}
+fetch dir target =
+  let
+    app = router (V.singleton (get "/static/*" (serveDir (dir ++ "/public"))))
+  in let
+    r = app (request "GET" target)
+  in (responseStatus r, M.withDefault "" (responseHeader "Content-Type" r), responseText r)
+
+statusOf : (dir : String) -> (target : String) -> (String, Int) ! {Fs, Process | e}
+statusOf dir target = case fetch dir target of (s, ty, body) -> (target, s)
+
+@test
+aFileIsServedWithItsType : () -> () ! Eff
+aFileIsServedWithItsType u =
+  let
+    dir = site "served"
+  in let
+    a = assertEq (fetch dir "/static/style.css") (200, "text/css; charset=utf-8", "body {}") "css"
+  in let
+    b =
+      assertEq (fetch dir "/static/") (200, "text/html; charset=utf-8", "<h1>home</h1>") "the directory's index"
+  in let
+    c = assertEq (fetch dir "/static/sub") (200, "text/html; charset=utf-8", "<h1>sub</h1>") "a sub"
+  in let
+    d =
+      assertEq (fetch dir "/static/nope.txt") (404, "text/plain; charset=utf-8", "not found\n") "none"
+  in let x = removeDirAll dir in ()
+
+@test
+nothingOutsideTheDirectoryIsReached : () -> () ! Eff
+nothingOutsideTheDirectoryIsReached u =
+  let
+    dir = site "outside"
+  in let
+    tries =
+      #[
+        "/static/../secret.txt",
+        "/static/%2e%2e/secret.txt",
+        "/static/%2E%2E%2Fsecret.txt",
+        "/static/sub/../../secret.txt",
+        "/static/..%5Csecret.txt",
+        "/static//etc/passwd",
+        "/static/%2Fetc%2Fpasswd",
+        "/static/C:%5Cwindows",
+        "/static/style.css%00.txt",
+        "/static/.env",
+        "/static/sub/%2eenv"
+      ]
+  in let
+    results = L.map (\(t : String) -> statusOf dir t) tries
+  in let
+    a = assertEq (L.filter (\(x : (String, Int)) -> snd x != 404) results) Nil "every one is 404"
+  in let x = removeDirAll dir in ()
+
+@test
+safePartsRefusesWhatCouldEscape : () -> () ! Test
+safePartsRefusesWhatCouldEscape u =
+  let
+    a = assertEq (safeParts "a/b.txt") (Just (vec #["a", "b.txt"])) "a name"
+  in let
+    b = assertEq (safeParts "a//b") (Just (vec #["a", "b"])) "an empty segment is skipped"
+  in let
+    c = assertEq (safeParts "") (Just V.empty) "the directory itself"
+  in let
+    refused =
+      L.filter (\(p : String) -> M.isJust (safeParts p)) #[
+        "..",
+        "a/../b",
+        "./a",
+        "/etc",
+        "a\\b",
+        "C:",
+        ".git/config",
+        "a\tb",
+        "a/.hidden",
+        "ENV~1",
+        "HTPASS~1",
+        "a/b~",
+        "index.html.",
+        "index.html ",
+        "a./b",
+        "CON",
+        "nul.txt",
+        "Com1",
+        "lpt9.log",
+        "aux",
+        "f:stream",
+        "con .txt",
+        "aux .c",
+        "CONOUT$ .x",
+        "COM¹.txt",
+        "lpt²",
+        "nul. .x",
+        "CON ",
+        "prn..txt"
+      ]
+  in let
+    d = assertEq refused Nil "each refused"
+  in let
+    e =
+      assertEq (safeParts "a b/c.d.txt") (Just (vec #[
+        "a b",
+        "c.d.txt"
+      ])) "spaces and dots inside are names"
+  in assertEq (safeParts "console.txt") (Just (vec #[
+    "console.txt"
+  ])) "a name that only starts like a device"
+
+@test
+windowsAliasesOfAHiddenFileAreRefused : () -> () ! Eff
+windowsAliasesOfAHiddenFileAreRefused u =
+  let
+    dir = site "aliases"
+  in let
+    tries =
+      #[
+        "/static/ENV~1",
+        "/static/env~1",
+        "/static/index.html.",
+        "/static/index.html%20",
+        "/static/index.html%2E",
+        "/static/CON",
+        "/static/nul.txt"
+      ]
+  in let
+    results = L.map (\(t : String) -> statusOf dir t) tries
+  in let
+    a = assertEq (L.filter (\(x : (String, Int)) -> snd x != 404) results) Nil "every one is 404"
+  in let x = removeDirAll dir in ()
+
+@test
+aTypeIsTheExtensions : () -> () ! Test
+aTypeIsTheExtensions u =
+  let
+    a = assertEq (contentType "a/b.JS") "text/javascript; charset=utf-8" "any case"
+  in let
+    b = assertEq (contentType "x.png") "image/png" "an image"
+  in let
+    c = assertEq (contentType "x.svg") "image/svg+xml" "svg"
+  in assertEq (contentType "Makefile") "application/octet-stream" "none"

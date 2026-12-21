@@ -1,0 +1,48 @@
+-- Trellis.Watch: knowing when a thread has ended, however it ended.
+--
+-- `Std.Thread` has no way to run something when a thread ends, nor to wait
+-- for one with a time limit, nor to learn that one failed without failing
+-- too. What it does have is that a socket belongs to the thread that opened
+-- it, and the runtime closes it when that thread ends -- returning, failing
+-- or cancelled. So a thread that is to be watched opens a token, a listening
+-- socket on a free port of 127.0.0.1 that takes no connections, and a
+-- watcher asks now and then whether it is still open.
+
+use Std.Net as Net
+use Std.Net (Listener)
+
+-- A token: the handle of a socket its thread opened. `Nothing` where none
+-- could be opened (out of file handles, say), when nothing can be watched.
+@pub(pkg)
+token : () -> Maybe Int ! {Net | e}
+token u =
+  case Net.listen "127.0.0.1" 0 of
+    Ok l -> Just (idOf l)
+    Err why -> Nothing
+
+idOf : (l : Listener) -> Int
+idOf (Listener.Listener n) = n
+
+-- Whether the thread that opened `t` still runs: `True` for no token.
+@pub(pkg)
+alive : (t : Maybe Int) -> Bool ! {Net | e}
+alive t =
+  case t of
+    Nothing -> True
+    Just n ->
+      case Net.port (Listener.Listener n) of
+        Ok p -> True
+        Err why -> False
+
+-- Close a token: its thread is done with being watched.
+@pub(pkg)
+release : (t : Maybe Int) -> () ! {Net | e}
+release t =
+  case t of
+    Nothing -> ()
+    Just n -> Net.closeListener (Listener.Listener n)
+
+-- How long a watcher waits between looks, in milliseconds.
+@pub(pkg)
+every : Int
+every = 20

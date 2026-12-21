@@ -1,0 +1,209 @@
+-- Routing: patterns, captures, groups, 404, 405 and HEAD.
+
+use Std.Test (assertEq, assert)
+use Std.Exn (Exn, throw, toResult)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Tuple (fst, snd)
+use Trellis.Request.*
+use Trellis.Response.*
+use Trellis.Router.*
+use Trellis.Halt (Halt, need, stop)
+
+vec : {a : Type} -> (xs : List a) -> Vector a
+vec xs = V.fromList xs
+
+echo : (label : String) -> (r : Request) -> Response
+echo label r = text 200 (label ++ " " ++ requestMethod r ++ " " ++ showCaptures (captures r))
+
+-- The captures as debug text: `[("id", "42")]`.
+showCaptures : (cs : Vector (String, String)) -> String
+showCaptures cs =
+  "[" ++ joinWith ", " (V.toList (V.map (\(c : (String, String)) ->
+    "(\"" ++ fst c ++ "\", \"" ++ snd c ++ "\")") cs)) ++ "]"
+
+joinWith : (sep : String) -> (xs : List String) -> String
+joinWith sep xs =
+  case xs of
+    Nil -> ""
+    x :: Nil -> x
+    x :: rest -> x ++ sep ++ joinWith sep rest
+
+made : (r : Request) -> Response
+made r = text 201 "made"
+
+twelve : (r : Request) -> Response
+twelve r = text 200 "twelve bytes"
+
+needN : (r : Request) -> Response ! {Halt Response | e}
+needN r = text 200 (need (text 400 "say n\n") (queryParam "n" r))
+
+stopped : (r : Request) -> Response ! {Halt Response | e}
+stopped r = let u = (stop (text 418 "short\n") : ()) in text 200 "long\n"
+
+app : (r : Request) -> Response
+app r =
+  router (vec #[
+    get "/" (echo "home"),
+    get "/users/:id:int" (echo "user"),
+    post "/users" made,
+    put "/users/:id:int" (echo "replace"),
+    get "/files/*" (echo "file"),
+    get "/plain" twelve,
+    get "/hello world" (echo "spaced"),
+    group "/api/:version" (vec #[
+      get "/health" (echo "health"),
+      delete "/items/:name" (echo "drop")
+    ]),
+    get "/need" needN,
+    get "/stop" stopped
+  ]) r
+
+answer : (method : String) -> (target : String) -> (Int, String)
+answer method target = let r = app (request method target) in (responseStatus r, responseText r)
+
+@test
+aRouteAnswersWithItsCaptures : () -> () ! Test
+aRouteAnswersWithItsCaptures u =
+  let
+    a = assertEq (answer "GET" "/") (200, "home GET []") "the root"
+  in let
+    b = assertEq (answer "GET" "/users/42") (200, "user GET [(\"id\", \"42\")]") "a number"
+  in let
+    c = assertEq (answer "POST" "/users") (201, "made") "another method"
+  in assertEq (answer "GET" "/hello%20world") (200, "spaced GET []") "a word is matched decoded"
+
+@test
+aNumberCaptureTakesOnlyANumberWrittenOneWay : () -> () ! Test
+aNumberCaptureTakesOnlyANumberWrittenOneWay u =
+  let
+    a = assertEq (fst (answer "GET" "/users/abc")) 404 "a word"
+  in let
+    b = assertEq (fst (answer "GET" "/users/-3")) 200 "a negative number"
+  in let
+    c = assertEq (fst (answer "GET" "/users/0")) 200 "zero"
+  in let
+    refused =
+      L.filter (\(t : String) -> fst (answer "GET" ("/users/" ++ t)) != 404) #[
+        "007",
+        "-0",
+        "%31",
+        "+1",
+        "1.0",
+        "",
+        "99999999999999999999",
+        "1%00"
+      ]
+  in assertEq refused Nil "each one 404"
+
+@test
+aCaptureIsNeverEmpty : () -> () ! Test
+aCaptureIsNeverEmpty u =
+  let
+    r = router (vec #[get "/a/:x/b" (echo "x")])
+  in let
+    a = assertEq (responseStatus (r (request "GET" "/a//b"))) 404 "an empty segment"
+  in assertEq (responseStatus (r (request "GET" "/a/1/b"))) 200 "a segment"
+
+@test
+aWildcardTakesTheRestDecoded : () -> () ! Test
+aWildcardTakesTheRestDecoded u =
+  let
+    a = assertEq (answer "GET" "/files/a/b%2Fc") (200, "file GET [(\"*\", \"a/b/c\")]") "many"
+  in assertEq (answer "GET" "/files") (200, "file GET [(\"*\", \"\")]") "none"
+
+@test
+aGroupPrefixesItsRoutesAndCaptures : () -> () ! Test
+aGroupPrefixesItsRoutesAndCaptures u =
+  let
+    a =
+      assertEq (answer "GET" "/api/v2/health") (200, "health GET [(\"version\", \"v2\")]") "the prefix's capture"
+  in let
+    b =
+      assertEq (answer "DELETE" "/api/v2/items/x%20y") (200, "drop DELETE [(\"version\", \"v2\"), (\"name\", \"x y\")]") "both"
+  in assertEq (fst (answer "GET" "/api/v2")) 404 "the prefix alone"
+
+custom404 : (r : Request) -> Response
+custom404 r = text 404 "custom\n"
+
+@test
+noRouteIs404AndATrailingSlashIsNotNothing : () -> () ! Test
+noRouteIs404AndATrailingSlashIsNotNothing u =
+  let
+    a = assertEq (answer "GET" "/nowhere") (404, "not found\n") "nowhere"
+  in let
+    b = assertEq (fst (answer "GET" "/users/1/")) 404 "a trailing slash"
+  in let
+    custom = routerOr custom404 (vec #[get "/" (echo "home")])
+  in assertEq (responseText (custom (request "GET" "/x"))) "custom\n" "a router's own 404"
+
+@test
+aPathWithoutTheMethodIs405WithAllow : () -> () ! Test
+aPathWithoutTheMethodIs405WithAllow u =
+  let
+    r = app (request "DELETE" "/users/7")
+  in let
+    a = assertEq (responseStatus r) 405 "405"
+  in let
+    b = assertEq (responseHeader "Allow" r) (Just "GET, HEAD, PUT") "the methods there are"
+  in let
+    p = app (request "GET" "/users")
+  in assertEq (responseStatus p, responseHeader "Allow" p) (405, Just "POST") "only POST"
+
+-- The server drops the body, and says its length: see `Tests.Server`.
+@test
+headIsAnsweredByTheGetRoute : () -> () ! Test
+headIsAnsweredByTheGetRoute u =
+  let
+    h = app (request "HEAD" "/plain")
+  in let
+    a = assertEq (responseStatus h, responseText h) (200, "twelve bytes") "answered"
+  in let
+    p = app (request "HEAD" "/users")
+  in assertEq (responseStatus p, responseHeader "Allow" p) (405, Just "POST") "not for a POST route"
+
+@test
+aHandlerCanStopEarly : () -> () ! Test
+aHandlerCanStopEarly u =
+  let
+    a = assertEq (answer "GET" "/need") (400, "say n\n") "missing"
+  in let
+    b = assertEq (answer "GET" "/need?n=5") (200, "5") "there"
+  in assertEq (answer "GET" "/stop") (418, "short\n") "stopped"
+
+first : (r : Request) -> Response
+first r = text 200 "first"
+
+second : (r : Request) -> Response ! {Exn String | e}
+second r = throw "the second ran"
+
+@test
+aRouteAfterTheOneThatAnswersIsNotRun : () -> () ! Test
+aRouteAfterTheOneThatAnswersIsNotRun u =
+  let
+    routes = router (vec #[get "/x" first, get "/x" second])
+  in assertEq (M.map responseText (resultMaybe (toResult (\(v : ()) ->
+    routes (request "GET" "/x"))))) (Just "first") "first"
+
+resultMaybe : {e a : Type} -> (r : Result e a) -> Maybe a
+resultMaybe r =
+  case r of
+    Ok x -> Just x
+    Err e -> Nothing
+
+shownInt : (q : Request) -> Response
+shownInt q =
+  text 200 (case paramInt "id" q of
+    Just n -> "Just(" ++ showInt n ++ ")"
+    Nothing -> "None")
+
+@test
+theRouterRecordsCapturesAsSent : () -> () ! Test
+theRouterRecordsCapturesAsSent u =
+  let
+    r = router (vec #[get "/n/:id" shownInt])
+  in let
+    a = assertEq (responseText (r (request "GET" "/n/12"))) "Just(12)" "digits"
+  in assertEq (responseText (r (request "GET" "/n/%31%32"))) "None" "escaped digits"

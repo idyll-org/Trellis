@@ -1,0 +1,58 @@
+-- Trellis: a small web framework, in which a handler is a function and
+-- middleware is a function from a handler to a handler.
+--
+--   use Trellis.*
+--
+--   hello : (r : Request) -> Response
+--   hello r = text 200 ("hello, " ++ Std.Maybe.withDefault "you" (param "name" r) ++ "\n")
+--
+--   main : () -> () ! Eff
+--   main u =
+--     let app = router (V.fromList #[get "/hello/:name" hello]) in
+--     case serve defaults (logRequests (securityHeaders (recover app))) of
+--       Err why -> putStrLn ("cannot serve: " ++ why)
+--       Ok v -> ()
+--
+-- A handler is `Request -> Response ! e`: whatever effects it performs, its
+-- type says, and something around it handles them -- a database, a counter
+-- in a `TVar`, a clock a test sets. The server (`serve`) runs each connection
+-- on a green thread of its own, which may perform only what the runtime
+-- answers (`Eff`), so an application's own effects are handled by a wrapper
+-- between the router and the server, as a middleware is.
+--
+-- The modules:
+--
+-- - `Trellis.Request` -- what was asked: captures, the query, headers,
+--   cookies, forms and JSON;
+-- - `Trellis.Response` -- what to answer: text, HTML, JSON, redirects,
+--   headers, cookies, streams;
+-- - `Trellis.Router` -- which handler answers, by method and path;
+-- - `Trellis.Halt` -- answering early from anywhere in a handler;
+-- - `Trellis.Middleware` -- logging, timing, failures, CORS, security headers;
+-- - `Trellis.Static` -- files from a directory;
+-- - `Trellis.Server` -- HTTP/1.1 over `Std.Net`, with limits;
+-- - `Trellis.Url` -- percent-escapes and `a=1&b=2`.
+--
+-- Everything is re-exported here, so `use Trellis.*` is all most programs
+-- need.
+
+@pub
+use Trellis.Request.*
+@pub
+use Trellis.Response.*
+@pub
+use Trellis.Response.Body.*
+@pub
+use Trellis.Response.SameSite.*
+@pub
+use Trellis.Halt.*
+@pub
+use Trellis.Router.*
+@pub
+use Trellis.Router.Outcome.*
+@pub
+use Trellis.Middleware.*
+@pub
+use Trellis.Static (serveDir, serveFile, safeParts)
+@pub
+use Trellis.Server.*

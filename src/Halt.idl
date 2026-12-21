@@ -1,0 +1,55 @@
+-- Trellis.Halt: answering early, from anywhere in a handler.
+--
+--   show : (r : Request) -> Response ! {Halt Response | e}
+--   show r =
+--     let id = need (text 400 "no such id\n") (paramInt "id" r) in
+--     ...
+--
+-- A handler that finds it cannot go on -- a parameter missing, a body that is
+-- not JSON, a user not signed in -- answers with `stop`, however deep it is,
+-- and that response is the request's. The router (`Trellis.Router`) handles
+-- `Halt` around every route, so a route's handler may perform it with nothing
+-- else to do; `halting` handles it around any other handler.
+
+use Trellis.Response (Response)
+use Trellis.Request (Request)
+
+-- Answering with a value, never resumed: a handler's is `Halt Response`.
+-- (Its answer is a parameter, as `Std.Exn`'s error is: an effect cannot
+-- name a record of the package it is declared in.)
+@pub
+effect Halt (r : Type) where
+  halt : {a : Type} -> r -> a
+
+-- Answer `r`, and go no further.
+@pub
+stop : {a : Type} -> (r : Response) -> a ! {Halt Response | e}
+stop r = halt r
+
+-- What `m` holds, or else answer `otherwise`.
+@pub
+need : {a : Type} -> (otherwise : Response) -> (m : Maybe a) -> a ! {Halt Response | e}
+need otherwise m =
+  case m of
+    Just x -> x
+    Nothing -> halt otherwise
+
+-- What `r` holds, or else answer what `otherwise` makes of why not.
+@pub
+needOk
+   : {a : Type}
+  -> (otherwise : (why : String) -> Response)
+  -> (r : Result String a)
+  -> a ! {Halt Response | e}
+needOk otherwise r =
+  case r of
+    Ok x -> x
+    Err why -> halt (otherwise why)
+
+-- `h`, with any response it stops with as its answer.
+@pub
+halting : (h : (r : Request) -> Response ! {Halt Response | e}) -> (req : Request) -> Response ! e
+halting h req =
+  handle h req with
+    return x -> x
+    halt r k -> r

@@ -1,0 +1,45 @@
+-- Trellis.Buffer: bytes made in one pass.
+--
+-- Growing an array a byte or a piece at a time copies it each time, which is
+-- quadratic: a megabyte of body sent a byte at a time, or a megabyte of
+-- percent-escapes, would take minutes. What a client controls is built here
+-- instead, in an array written in place (`Std.St`), or from pieces joined
+-- once at the end.
+
+use Std.St as St
+use Std.St (StArray)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bytes (bytesLength, bytesEmpty, bytesGetOr)
+
+-- `parts`, one after another, in one allocation.
+@pub(pkg)
+joinBytes : (parts : Vector (Array UInt8)) -> Array UInt8
+joinBytes parts =
+  if V.len parts == 1
+    then V.getOr bytesEmpty parts 0
+    else let
+      total = V.foldl (\(n : Int) (p : Array UInt8) -> n + bytesLength p) 0 parts
+    in St.freeze (copyParts parts 0 0 (St.newArray total (toUInt8 0)))
+
+-- `out` with the parts of `parts` from the `k`th written from `at`.
+@terminating
+copyParts
+   : (parts : Vector (Array UInt8))
+  -> (k : Int)
+  -> (at : Int)
+  -> (out : StArray UInt8)
+  -> StArray UInt8
+copyParts parts k at out =
+  if k >= V.len parts
+    then out
+    else let
+      p = V.getOr bytesEmpty parts k
+    in copyParts parts (k + 1) (at + bytesLength p) (copyInto p 0 at out)
+
+@terminating
+copyInto : (p : Array UInt8) -> (i : Int) -> (at : Int) -> (out : StArray UInt8) -> StArray UInt8
+copyInto p i at out =
+  if i >= bytesLength p
+    then out
+    else copyInto p (i + 1) (at + 1) (St.set out at (bytesGetOr (toUInt8 0) p i))

@@ -1,0 +1,7 @@
+body { font-family: system-ui, sans-serif; margin: 0; background: #f7f7f2; color: #222; }
+main { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+form { display: flex; gap: 0.5rem; }
+input { flex: 1; padding: 0.4rem; }
+li { margin: 0.4rem 0; }
+li button { font-size: 0.8rem; }
+.quiet { color: #777; font-size: 0.9rem; margin-top: 2rem; }

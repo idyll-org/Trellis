@@ -1,0 +1,162 @@
+-- Trellis.Static: files from a directory.
+--
+--   get "/assets/*" (serveDir "public")
+--
+-- `serveDir root` answers with the file the route's `*` capture names, under
+-- `root`, said to be the type its extension says. A name that could reach
+-- outside `root`, or anything hidden, is not looked for, and is answered `404`
+-- as a file that is not there is:
+--
+-- - a `..` or `.` segment, after escapes are decoded (so `%2e%2e` is one too),
+--   or any segment beginning with a dot (`.env`, `.git`);
+-- - an absolute path, a backslash, a colon (`C:`, or an NTFS stream,
+--   `a:stream`), a NUL or any other control character;
+-- - a `~` anywhere, so that a Windows short name (`ENV~1` for `.env`) cannot
+--   reach a hidden file by another name;
+-- - a segment ending in a dot or a space, which Windows drops (`index.html.`
+--   is `index.html` there), and a Windows device name (`CON`, `NUL`, `COM1`,
+--   `aux.txt`, ...).
+--
+-- What is let through is matched by the file system as it matches names: on
+-- Windows and macOS, by default, without regard to case, so `INDEX.HTML` is
+-- `index.html` there. Nothing hidden is reached that way, but two URLs may
+-- name one file.
+--
+-- A directory answers with its `index.html`. The check is on the name alone:
+-- a symbolic link inside `root` that points outside it is followed, so
+-- `root` should not hold one.
+--
+-- A relative `root` is taken from where the program was started (`$PWD`),
+-- not from the directory it runs in.
+--
+-- A file is read whole, as text, and sent as one body: `Std.Fs` has no way to
+-- read part of one, nor its bytes as they are, so a file that is not UTF-8
+-- is sent with its malformed bytes as U+FFFD. Serve binary and large files
+-- from something made for it.
+
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Path as Path
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Bytes (stringToBytes)
+use Trellis.Url (allBytes)
+use Trellis.Request (Request, param)
+use Trellis.Response (Response, text, bytes)
+
+-- Each file under `root` by the route's `*` capture.
+@pub
+serveDir : (root : String) -> (req : Request) -> Response ! {Fs, Process | e}
+serveDir root req =
+  case safeParts (M.withDefault "" (param "*" req)) of
+    Nothing -> notFound ()
+    Just parts -> serveFile (Path.joinAll (resolved root :: V.toList parts))
+
+-- `p` from where the program was started, if it is relative.
+@pub
+resolved : (p : String) -> String ! {Process | e}
+resolved p =
+  if Path.isAbsolute p
+    then p
+    else case getEnv "PWD" of
+      Just here -> Path.join here p
+      Nothing -> p
+
+-- The file at `path`, or the `index.html` in it if it is a directory.
+@pub
+serveFile : (path : String) -> Response ! {Fs | e}
+serveFile path = if isDir path then fileAt (Path.join path "index.html") else fileAt path
+
+fileAt : (path : String) -> Response ! {Fs | e}
+fileAt path =
+  if not (isFile path)
+    then notFound ()
+    else case readToString path of
+      Ok t -> bytes 200 (contentType path) (stringToBytes t)
+      Err why -> notFound ()
+
+notFound : () -> Response
+notFound u = text 404 "not found\n"
+
+-- The segments of `rel`, if it is a name inside a directory and nothing
+-- hidden: see above for what is refused. An empty segment, as `a//b` has, is
+-- skipped.
+@pub
+safeParts : (rel : String) -> Maybe (Vector String)
+safeParts rel =
+  if S.startsWith "/" rel or not (allBytes safeByte rel)
+    then Nothing
+    else let
+      parts = V.filter (\(p : String) -> not (S.isEmpty p)) (V.fromList (S.split "/" rel))
+    in if V.any unsafePart parts then Nothing else Just parts
+
+unsafePart : (p : String) -> Bool
+unsafePart p =
+  S.startsWith "." p
+    or S.contains "~" p
+    or S.endsWith "." p
+    or S.endsWith " " p
+    or V.any (\(d : String) -> d == deviceBase p) devices
+
+-- What Windows takes a name for when it looks for a device: what comes
+-- before the first dot, without the spaces and dots after it, in small
+-- letters. `con .txt` is `con`.
+deviceBase : (p : String) -> String
+deviceBase p = S.toLower (trimEnd (V.getOr "" (V.fromList (S.split "." p)) 0))
+
+@terminating
+trimEnd : (s : String) -> String
+trimEnd s =
+  if S.endsWith " " s or S.endsWith "." s then trimEnd (S.take s (S.byteLength s - 1)) else s
+
+-- The names Windows keeps for devices, whatever their extension.
+devices : Vector String
+devices =
+  V.concat (V.fromList #[
+    V.fromList #["con", "prn", "aux", "nul", "conin$", "conout$"],
+    V.map (\(n : Int) -> "com" ++ showInt n) (V.range 0 10),
+    V.map (\(n : Int) -> "lpt" ++ showInt n) (V.range 0 10),
+    V.fromList #["com¹", "com²", "com³", "lpt¹", "lpt²", "lpt³"]
+  ])
+
+-- Not a control character, a backslash or a colon.
+safeByte : (n : Int) -> Bool
+safeByte n = n >= 32 and n != 127 and n != 92 and n != 58
+
+-- The media type a file's extension says it is; `application/octet-stream`
+-- for one it does not.
+@pub
+contentType : (path : String) -> String
+contentType path =
+  case S.toLower (Path.extension path) of
+    "html" -> "text/html; charset=utf-8"
+    "htm" -> "text/html; charset=utf-8"
+    "css" -> "text/css; charset=utf-8"
+    "js" -> "text/javascript; charset=utf-8"
+    "mjs" -> "text/javascript; charset=utf-8"
+    "json" -> "application/json"
+    "map" -> "application/json"
+    "txt" -> "text/plain; charset=utf-8"
+    "md" -> "text/markdown; charset=utf-8"
+    "csv" -> "text/csv; charset=utf-8"
+    "xml" -> "application/xml"
+    "svg" -> "image/svg+xml"
+    "png" -> "image/png"
+    "jpg" -> "image/jpeg"
+    "jpeg" -> "image/jpeg"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "avif" -> "image/avif"
+    "ico" -> "image/x-icon"
+    "pdf" -> "application/pdf"
+    "wasm" -> "application/wasm"
+    "woff" -> "font/woff"
+    "woff2" -> "font/woff2"
+    "ttf" -> "font/ttf"
+    "otf" -> "font/otf"
+    "mp3" -> "audio/mpeg"
+    "mp4" -> "video/mp4"
+    "webm" -> "video/webm"
+    other -> "application/octet-stream"

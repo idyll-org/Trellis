@@ -1,0 +1,1179 @@
+-- Trellis.Server: HTTP/1.1 over `Std.Net`, with limits.
+--
+--   main : () -> () ! Eff
+--   main u = case serve (withPort 8080 defaults) app of
+--     Err why -> putStrLn ("cannot serve: " ++ why)
+--     Ok v -> ()
+--
+-- Each connection is answered on a green thread of its own, a request at a
+-- time, and kept for the next unless either side says `Connection: close`.
+--
+-- Limits, each in `Config`:
+--
+-- - a body's size is checked before it is read: a `Content-Length` over
+--   `maxBody` is answered `413 Content Too Large` without reading any of it,
+--   and a chunked body is read only as far as `maxBody`;
+-- - a head -- the request line and the headers -- over `maxHead` bytes is
+--   answered `431`;
+-- - a read waits at most `timeout` milliseconds;
+-- - a request may take at most `deadline` milliseconds, from waiting for its
+--   first byte to writing its answer's last: past it the connection is
+--   closed, wherever it was -- reading, in the handler, or writing to a
+--   client that reads slowly (`Std.Net` has no timeout for a whole request,
+--   so a watchdog thread cancels the connection's);
+-- - at most `maxConnections` connections are answered at once; the next
+--   waits, unaccepted, until one ends.
+--
+-- The deadline is the whole server's. A stream meant to run long -- server-
+-- sent events, a large download -- is served by a second `serve`, on a port
+-- of its own, with a deadline of 0 and a `maxConnections` sized for it, and
+-- the router of the first leaves those routes out.
+--
+-- What is not plainly one request is refused with `400`, and the connection
+-- closed: both `Content-Length` and `Transfer-Encoding`, two lengths that
+-- differ, a length that is not digits, `Transfer-Encoding` from an HTTP/1.0
+-- client, a header line without a name, a name with a space before its
+-- colon, a line folded onto the one before, a control character in the
+-- target or a header, a chunk's size line that is not RFC 9112's, and an
+-- HTTP/1.1 request without exactly one well-formed `Host`. A
+-- `Transfer-Encoding` other than `chunked` is `501`. These are the
+-- disagreements a proxy in front could resolve differently, and so smuggle a
+-- request past it.
+--
+-- A target may be a path (`/a?b`) or a whole URL (`http://host/a?b`), whose
+-- authority is then the request's `Host`; a URL with a user in it, and a `#`
+-- anywhere, are refused. One empty line before a request line is skipped.
+-- A stream to an HTTP/1.0 client is written as it comes, and ends with the
+-- connection.
+--
+-- A response is checked before it is sent (`Trellis.Response.checkResponse`):
+-- one that cannot be sent safely is logged and answered `500` instead. Its
+-- `Content-Length`, `Transfer-Encoding` and `Connection` are the server's to
+-- say, from its body, and any the handler set are dropped. A `HEAD`
+-- response, a `204` and a `304` are sent without a body; a `HEAD` response
+-- says the length its body has. A `Date` is added where the handler gave
+-- none.
+--
+-- A handler that fails -- a division by zero, a give-up (`abort`) -- ends
+-- its connection with no answer, and the failure is logged. Wrap it in
+-- `Trellis.Middleware.isolate` to answer `500` instead.
+
+use Std.Net as Net
+use Std.Net (Stream, Listener)
+use Std.Http as Http
+use Std.Log as Log
+use Std.Thread as Thread
+use Std.Time as Time
+use Std.Stm (newTVarIO, atomically, readTVar, writeTVar, readTVarIO)
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Num.Int (max, min)
+use Std.Tuple (fst, snd)
+use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength, bytesSlice, bytesConcat)
+use Trellis.Url (byteAt, allBytes, anyByte, digitByte, tokenByte, isToken, hexValue)
+use Trellis.Request (Request, requestOf, requestMethod, requestPath)
+use Trellis.Response (Response, Body, checkResponse, text, responseHeader, responseStatus, responseHeaders, responseBody)
+use Trellis.Middleware (internalError, clean)
+use Trellis.Buffer (joinBytes)
+use Trellis.Watch as Watch
+
+-- How a server listens, and the most it takes from a client.
+--
+-- - `host` and `port`: where it listens;
+-- - `maxBody`: the most bytes a request's body may be;
+-- - `maxHead`: the most bytes a request's line and headers may be, together;
+-- - `timeout`: the longest, in milliseconds, a read waits for a client;
+-- - `deadline`: the longest, in milliseconds, one request may take, from
+--   waiting for it to the last byte of its answer; 0 for no limit;
+-- - `maxConnections`: the most connections answered at once; 0 for no limit.
+--
+-- Change one of `defaults` with `withHost`, `withPort` and the rest.
+@pub
+record Config = { host : String, port : Int, maxBody : Int, maxHead : Int, timeout : Int, deadline : Int, maxConnections : Int }
+
+-- `127.0.0.1:8080`; a body of up to 1 MiB and a head of up to 32 KiB; 30
+-- seconds for a read and 60 for a request; 1024 connections at once.
+@pub
+defaults : Config
+defaults =
+  Config { host = "127.0.0.1", port = 8080, maxBody = 1048576, maxHead = 32768, timeout = 30000, deadline = 60000, maxConnections = 1024 }
+
+@pub
+withHost : (h : String) -> (cfg : Config) -> Config
+withHost h cfg = { cfg | host = h }
+
+@pub
+withPort : (p : Int) -> (cfg : Config) -> Config
+withPort p cfg = { cfg | port = p }
+
+@pub
+withMaxBody : (n : Int) -> (cfg : Config) -> Config
+withMaxBody n cfg = { cfg | maxBody = n }
+
+@pub
+withMaxHead : (n : Int) -> (cfg : Config) -> Config
+withMaxHead n cfg = { cfg | maxHead = n }
+
+@pub
+withTimeout : (ms : Int) -> (cfg : Config) -> Config
+withTimeout ms cfg = { cfg | timeout = ms }
+
+@pub
+withDeadline : (ms : Int) -> (cfg : Config) -> Config
+withDeadline ms cfg = { cfg | deadline = ms }
+
+@pub
+withMaxConnections : (n : Int) -> (cfg : Config) -> Config
+withMaxConnections n cfg = { cfg | maxConnections = n }
+
+-- `h` serving on `cfg`'s host and port, until the program ends.
+@pub
+serve : (cfg : Config) -> (h : (r : Request) -> Response ! Eff) -> Result String () ! Eff
+serve cfg h =
+  case Net.listen cfg.host cfg.port of
+    Err why -> Err why
+    Ok l ->
+      let
+        u = Log.info ("serving http on " ++ cfg.host ++ ":" ++ showInt cfg.port)
+      in let v = serveOn cfg l h in Ok ()
+
+-- Each connection `l` takes, answered on a thread of its own, until `l` is
+-- closed. What a test wants: listen on port 0, ask `Std.Net.port` which port
+-- that is, serve on a thread, and close the listener to stop. A thread
+-- that serves so cannot give up (`abort`), which a thread may not do: run
+-- it as `Thread.spawn (\u -> Http.onItsOwn (\v -> serveOn cfg l h))`.
+@pub
+serveOn : (cfg : Config) -> (l : Listener) -> (h : (r : Request) -> Response ! Eff) -> () ! Eff
+serveOn cfg l h = acceptFrom cfg l h (newTVarIO 0)
+
+-- `open` counts the connections being answered.
+@terminating
+acceptFrom
+   : (cfg : Config)
+  -> (l : Listener)
+  -> (h : (r : Request) -> Response ! Eff)
+  -> (open : TVar Int)
+  -> () ! Eff
+acceptFrom cfg l h open =
+  if not (roomFor cfg l open)
+    then ()
+    else case Net.accept l of
+      Err why ->
+        if closed l
+          then ()
+          else -- Out of file handles, say: wait a little rather than spin.
+          let v = Log.warn ("accept: " ++ why) in let w = sleep 100 in acceptFrom cfg l h open
+      Ok accepted ->
+        let
+          v = atomically (\(u : ()) -> writeTVar open (readTVar open + 1))
+        in let
+          w = Thread.spawn (\(u : ()) -> supervise cfg (fst accepted) (snd accepted) h open)
+        in acceptFrom cfg l h open
+
+-- Has `l` been closed?
+closed : (l : Listener) -> Bool ! {Net | e}
+closed l =
+  case Net.port l of
+    Ok p -> False
+    Err why -> True
+
+-- Whether there is room for one more connection, waiting until there is;
+-- `False` if `l` is closed meanwhile.
+@terminating
+roomFor : (cfg : Config) -> (l : Listener) -> (open : TVar Int) -> Bool ! Eff
+roomFor cfg l open =
+  if cfg.maxConnections <= 0
+    then True
+    else if readTVarIO open < cfg.maxConnections
+      then True
+      else if closed l then False else let u = sleep Watch.every in roomFor cfg l open
+
+-- What a connection's thread tells its supervisor: a request begun, what is
+-- being answered, that it was, and that the connection ended (cleanly, or
+-- given up); and the supervisor's own clock.
+data Event = Begun | Answering String | Answered | Ended Bool | Tick
+
+-- A connection's supervisor, which nothing cancels. It gives the
+-- connection's place back however the connection ends -- returning, failing,
+-- or cancelled -- and is its watchdog: a request that takes longer than the
+-- deadline has its connection's thread cancelled, which ends the connection.
+supervise
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (h : (r : Request) -> Response ! Eff)
+  -> (open : TVar Int)
+  -> () ! Runtime
+supervise cfg s peer h open =
+  let
+    events = Thread.newChannel ()
+  in let
+    tokens = Thread.newChannel ()
+  in let
+    t = Thread.spawn (\(u : ()) -> connection cfg s peer h events tokens)
+  in let
+    tk = Thread.receive tokens
+  in let
+    clock = Thread.spawn (\(u : ()) -> ticking events)
+  in let
+    w = watch cfg t tk events "" 0
+  in let
+    c = Thread.cancel clock
+  in let x = Net.close s in atomically (\(u : ()) -> writeTVar open (readTVar open - 1))
+
+@terminating
+ticking : (events : Channel Event) -> () ! Runtime
+ticking events =
+  let u = sleep Watch.every in let v = Thread.send events Event.Tick in ticking events
+
+-- What the supervisor sees, until the connection ends. `answering` is the
+-- request being answered, if one is; `began` when the latest began.
+@terminating
+watch
+   : (cfg : Config)
+  -> (t : Task ())
+  -> (tk : Maybe Int)
+  -> (events : Channel Event)
+  -> (answering : String)
+  -> (began : Int)
+  -> () ! Runtime
+watch cfg t tk events answering began =
+  case Thread.receive events of
+    Event.Begun -> watch cfg t tk events "" (monotonic ())
+    Event.Answering a -> watch cfg t tk events a began
+    Event.Answered -> watch cfg t tk events "" began
+    Event.Ended True -> ()
+    Event.Ended False -> unanswered answering
+    Event.Tick ->
+      if cfg.deadline > 0 and began > 0 and monotonic () - began > cfg.deadline * 1000000
+        then let
+          u = Log.debug "a request took longer than its deadline, and its connection was closed"
+        in let v = Thread.cancel t in unanswered answering
+        else if not (Watch.alive tk)
+          then unanswered answering
+          else watch cfg t tk events answering began
+
+unanswered : (answering : String) -> () ! Runtime
+unanswered answering =
+  if answering == ""
+    then ()
+    else Log.error (answering ++ " ended with no answer: its handler failed, or it took too long")
+
+-- `h` as a `Std.Http` handler, for `Std.Http.serve` or `serveTls`. That server
+-- reads a body whole before `h` is called: put `limitBody` in front of `h`,
+-- and know that it only refuses what has already been read.
+@pub
+asHttp : (h : (r : Request) -> Response ! Eff) -> (r : Http.Request) -> Http.Response ! Eff
+asHttp h r =
+  case r of
+    Http.Request.Request method path query headers body ->
+      let
+        answer = safe (h (requestOf method path query headers body ""))
+      in let
+        gathered = gatheredOf answer
+      in let
+        resp = fst gathered
+      in let
+        own = V.filter (\(hd : (String, String)) -> not (framing (fst hd))) (responseHeaders resp)
+      in if method == "HEAD"
+        then Http.Response.Response (responseStatus resp) (V.pushBack own ("Content-Length", showInt (bytesLength (snd gathered)))) bytesEmpty
+        else Http.Response.Response (responseStatus resp) own (snd gathered)
+
+-- A response and its body's bytes, a stream gathered.
+gatheredOf : (answer : Response) -> (Response, Array UInt8) ! Eff
+gatheredOf answer =
+  case responseBody answer of
+    Body.Fixed b -> (answer, b)
+    Body.Chunked next ->
+      case drain next V.empty 0 of
+        Just b -> (answer, b)
+        Nothing ->
+          let
+            u =
+              Log.error ("a stream for Std.Http was over " ++ showInt gatherMost ++ " bytes, and not sent")
+          in (internalError (), stringToBytes "internal server error\n")
+
+-- The most of a stream `asHttp` gathers to hand `Std.Http` whole.
+gatherMost : Int
+gatherMost = 16777216
+
+-- A stream's chunks, joined; `Nothing` past `gatherMost` bytes, where the
+-- rest is not asked for.
+@terminating
+drain
+   : (next : (u : ()) -> Maybe (Array UInt8) ! Eff)
+  -> (parts : Vector (Array UInt8))
+  -> (got : Int)
+  -> Maybe (Array UInt8) ! Eff
+drain next parts got =
+  if got > gatherMost
+    then Nothing
+    else case next () of
+      Just chunk -> drain next (V.pushBack parts chunk) (got + bytesLength chunk)
+      Nothing -> Just (joinBytes parts)
+
+-- --- reading a request -------------------------------------------------------
+--
+-- What a client sends is read into pieces, joined once when a part of the
+-- request is whole, so that no amount of it, sent however slowly, makes the
+-- server copy what it has again and again. A reader that stops part way
+-- through what it has keeps its place, an index into those bytes, rather
+-- than slicing off the rest.
+
+-- Why a request could not be read: the connection is done with, or the
+-- request is refused with this status and reason.
+data Failure = Gone | Refuse Int String
+
+refuse : {a : Type} -> (status : Int) -> (why : String) -> Result Failure a
+refuse status why = Err (Failure.Refuse status why)
+
+-- Where the first `\r\n\r\n` at or after `i` starts.
+@terminating
+blankAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+blankAt b i =
+  if i + 3 >= bytesLength b
+    then Nothing
+    else if byteAt b i == 13 and byteAt b (i + 1) == 10 and byteAt b (i + 2) == 13 and byteAt b (i + 3) == 10
+      then Just i
+      else blankAt b (i + 1)
+
+-- The head, and what came after it, starting with `have`: what was read
+-- past the request before.
+readHead
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (have : Array UInt8)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+readHead cfg s have =
+  if bytesLength have == 0
+    then headFrom cfg s V.empty 0 bytesEmpty
+    else headWith cfg s V.empty 0 bytesEmpty have
+
+-- `parts` are the `total` bytes so far, `tail` the last three of them.
+@terminating
+headFrom
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (parts : Vector (Array UInt8))
+  -> (total : Int)
+  -> (tail : Array UInt8)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+headFrom cfg s parts total tail =
+  case Net.read s 16384 of
+    Err why -> Err Failure.Gone
+    Ok more ->
+      if bytesLength more == 0 then Err Failure.Gone else headWith cfg s parts total tail more
+
+-- The same, with `more` just read: only it, and the three bytes before it,
+-- are looked through for the blank line.
+@terminating
+headWith
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (parts : Vector (Array UInt8))
+  -> (total : Int)
+  -> (tail : Array UInt8)
+  -> (more : Array UInt8)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+headWith cfg s parts total tail more =
+  let
+    window = bytesConcat tail more
+  in let
+    all = V.pushBack parts more
+  in case blankAt window 0 of
+    Just k ->
+      let
+        i = total - bytesLength tail + k
+      in if i > cfg.maxHead
+        then refuse 431 "the request's head is too large"
+        else let b = joinBytes all in Ok (bytesSlice b 0 i, bytesSlice b (i + 4) (bytesLength b))
+    Nothing ->
+      let
+        now = total + bytesLength more
+      in if now > cfg.maxHead
+        then refuse 431 "the request's head is too large"
+        else headFrom cfg s all now (bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window))
+
+-- Exactly `n` bytes from `buf` at `at`, reading what is missing, and where
+-- the reader is then.
+takeBytes
+   : (s : Stream)
+  -> (buf : Array UInt8)
+  -> (at : Int)
+  -> (n : Int)
+  -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
+takeBytes s buf at n =
+  if bytesLength buf - at >= n
+    then Ok (bytesSlice buf at (at + n), buf, at + n)
+    else let
+      first = bytesSlice buf at (bytesLength buf)
+    in case gather s (V.singleton first) (bytesLength first) n of
+      Err f -> Err f
+      Ok b -> Ok (bytesSlice b 0 n, b, n)
+
+-- Pieces read until there are at least `n` bytes, joined.
+@terminating
+gather
+   : (s : Stream)
+  -> (parts : Vector (Array UInt8))
+  -> (got : Int)
+  -> (n : Int)
+  -> Result Failure (Array UInt8) ! {Net | e}
+gather s parts got n =
+  if got >= n
+    then Ok (joinBytes parts)
+    else case Net.read s (max 16384 (min 1048576 (n - got))) of
+      Err why -> Err Failure.Gone
+      Ok more ->
+        if bytesLength more == 0
+          then Err Failure.Gone
+          else gather s (V.pushBack parts more) (got + bytesLength more) n
+
+-- Where the first `\r\n` at or after `i` starts.
+@terminating
+lineEndAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
+lineEndAt b i =
+  if i + 1 >= bytesLength b
+    then Nothing
+    else if byteAt b i == 13 and byteAt b (i + 1) == 10 then Just i else lineEndAt b (i + 1)
+
+-- A line of at most `most` bytes from `buf` at `at`, without its `\r\n`, and
+-- where the reader is then. `from` is where to look for its end: what was
+-- looked through before was not it.
+@terminating
+line
+   : (s : Stream)
+  -> (buf : Array UInt8)
+  -> (at : Int)
+  -> (from : Int)
+  -> (most : Int)
+  -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
+line s buf at from most =
+  case lineEndAt buf from of
+    Just i ->
+      if i - at > most
+        then refuse 400 "a line of the body is too long"
+        else Ok (bytesSlice buf at i, buf, i + 2)
+    Nothing ->
+      if bytesLength buf - at > most
+        then refuse 400 "a line of the body is too long"
+        else case Net.read s 16384 of
+          Err why -> Err Failure.Gone
+          Ok more ->
+            if bytesLength more == 0
+              then Err Failure.Gone
+              else let
+                pending = bytesSlice buf at (bytesLength buf)
+              in line s (bytesConcat pending more) 0 (max 0 (bytesLength pending - 1)) most
+
+-- A chunked body, joined, and what came after it; refused once it is more
+-- than `cfg`'s `maxBody`.
+readChunked
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (have : Array UInt8)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+readChunked cfg s have = chunks cfg s have 0 V.empty 0
+
+@terminating
+chunks
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (buf : Array UInt8)
+  -> (at : Int)
+  -> (parts : Vector (Array UInt8))
+  -> (total : Int)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+chunks cfg s buf at parts total =
+  case line s buf at at 256 of
+    Err f -> Err f
+    Ok (sizeLine, buf1, at1) ->
+      case chunkSize sizeLine of
+        Nothing -> refuse 400 "a chunk's size line is not a size and extensions"
+        Just size ->
+          if total + size > cfg.maxBody
+            then refuse 413 "the body is too large"
+            else if size == 0
+              then (case trailer cfg s buf1 at1 0 of
+                Err f -> Err f
+                Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2)))
+              else case takeBytes s buf1 at1 (size + 2) of
+                Err f -> Err f
+                Ok (chunk, buf2, at2) ->
+                  if byteAt chunk size != 13 or byteAt chunk (size + 1) != 10
+                    then refuse 400 "a chunk is not followed by a line end"
+                    else chunks cfg s buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (total + size)
+
+-- The trailer's fields, each a header line as a head's are, to the blank
+-- line that ends them, and where the reader is then. They are checked, and
+-- dropped.
+@terminating
+trailer
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (buf : Array UInt8)
+  -> (at : Int)
+  -> (seen : Int)
+  -> Result Failure (Array UInt8, Int) ! {Net | e}
+trailer cfg s buf at seen =
+  case line s buf at at 4096 of
+    Err f -> Err f
+    Ok (l, buf1, at1) ->
+      if bytesLength l == 0
+        then Ok (buf1, at1)
+        else if seen + bytesLength l > cfg.maxHead
+          then refuse 431 "the trailer is too large"
+          else case headerOf (bytesToString l) of
+            Err f -> Err f
+            Ok h -> trailer cfg s buf1 at1 (seen + bytesLength l)
+
+-- A chunk's size line, RFC 9112's `chunk-size *( BWS ";" BWS ext-name [ BWS
+-- "=" BWS ext-val ] )`: its size, of at most fifteen hexadecimal digits, or
+-- `Nothing` for anything else -- a space or a sign before the size, a control
+-- character, an extension that is not a token or a quoted string.
+@pub(pkg)
+chunkSize : (b : Array UInt8) -> Maybe Int
+chunkSize b =
+  let
+    n = hexRun b 0
+  in if n == 0 or n > 15
+    then Nothing
+    else if not (extensionsFrom b n)
+      then Nothing
+      else Just (V.foldl (\(acc : Int) (i : Int) ->
+        acc * 16 + hexValue (byteAt b i)) 0 (V.range 0 n))
+
+@terminating
+hexRun : (b : Array UInt8) -> (i : Int) -> Int
+hexRun b i = if i < bytesLength b and hexValue (byteAt b i) >= 0 then hexRun b (i + 1) else i
+
+@terminating
+extensionsFrom : (b : Array UInt8) -> (i : Int) -> Bool
+extensionsFrom b i =
+  if i >= bytesLength b
+    then True
+    else let
+      j = spaces b i
+    in if j >= bytesLength b or byteAt b j != 59
+      then False
+      else let
+        k = spaces b (j + 1)
+      in let
+        t = tokenEnd b k
+      in if t == k
+        then False
+        else let
+          m = spaces b t
+        in if m < bytesLength b and byteAt b m == 61
+          then let
+            v = spaces b (m + 1)
+          in if v < bytesLength b and byteAt b v == 34
+            then (case quotedEnd b (v + 1) of
+              Just e -> extensionsFrom b e
+              Nothing -> False)
+            else let te = tokenEnd b v in if te == v then False else extensionsFrom b te
+          else extensionsFrom b t
+
+-- Past any spaces and tabs from `i`.
+@terminating
+spaces : (b : Array UInt8) -> (i : Int) -> Int
+spaces b i =
+  if i < bytesLength b and (byteAt b i == 32 or byteAt b i == 9) then spaces b (i + 1) else i
+
+-- Past a token's characters from `i`.
+@terminating
+tokenEnd : (b : Array UInt8) -> (i : Int) -> Int
+tokenEnd b i = if i < bytesLength b and tokenByte (byteAt b i) then tokenEnd b (i + 1) else i
+
+-- Past the end of a quoted string whose opening quote is before `i`.
+@terminating
+quotedEnd : (b : Array UInt8) -> (i : Int) -> Maybe Int
+quotedEnd b i =
+  if i >= bytesLength b
+    then Nothing
+    else let
+      c = byteAt b i
+    in if c == 34
+      then Just (i + 1)
+      else if c == 92
+        then (if i + 1 < bytesLength b and quotable (byteAt b (i + 1))
+          then quotedEnd b (i + 2)
+          else Nothing)
+        else if c == 9 or c == 32 or c == 33 or (c >= 35 and c <= 91) or (c >= 93 and c <= 126) or c >= 128
+          then quotedEnd b (i + 1)
+          else Nothing
+
+quotable : (c : Int) -> Bool
+quotable c = c == 9 or (c >= 32 and c != 127)
+
+-- A header line, `name: value`, or why it is refused.
+headerOf : (l : String) -> Result Failure (String, String)
+headerOf l =
+  if S.startsWith " " l or S.startsWith "\t" l
+    then refuse 400 "a header is folded onto the line before"
+    else case S.indexOf ":" l of
+      Nothing -> refuse 400 "a header line has no colon"
+      Just i ->
+        let
+          name = S.take l i
+        in let
+          value = S.trim (S.drop l (i + 1))
+        in if not (isToken name)
+          then refuse 400 "a header's name is not a token"
+          else if anyByte (\(b : Int) -> b == 0) value
+            then refuse 400 "a header's value has a NUL in it"
+            else if anyByte (\(b : Int) -> b == 10 or b == 13) value
+              then refuse 400 "a header's value has a line break in it"
+              else if anyByte (\(b : Int) -> (b < 32 and b != 9) or b == 127) value
+                then refuse 400 "a header's value has a control character in it"
+                else Ok (name, value)
+
+-- The headers of a head's lines after the first, or why they are refused.
+headersOf : (lines : Vector String) -> Result Failure (Vector (String, String))
+headersOf lines = V.foldl headerStep (Ok V.empty) lines
+
+headerStep
+   : (acc : Result Failure (Vector (String, String)))
+  -> (l : String)
+  -> Result Failure (Vector (String, String))
+headerStep acc l =
+  case acc of
+    Err f -> Err f
+    Ok hs ->
+      case headerOf l of
+        Err f -> Err f
+        Ok h -> Ok (V.pushBack hs h)
+
+-- Every value of the headers called `name`.
+allOf : (name : String) -> (headers : Vector (String, String)) -> Vector String
+allOf name headers =
+  let
+    want = S.toLower name
+  in V.map snd (V.filter (\(h : (String, String)) -> S.toLower (fst h) == want) headers)
+
+-- How long the body is to be: chunked, of a length, or none.
+data Framing = NoBody | Length Int | Chunks
+
+framingOf
+   : (cfg : Config)
+  -> (old : Bool)
+  -> (headers : Vector (String, String))
+  -> Result Failure Framing
+framingOf cfg old headers =
+  let
+    encodings = allOf "Transfer-Encoding" headers
+  in let
+    lengths = allOf "Content-Length" headers
+  in if not (V.isEmpty encodings)
+    then (if old
+      then refuse 400 "Transfer-Encoding from an HTTP/1.0 client"
+      else if not (V.isEmpty lengths)
+        then refuse 400 "both Content-Length and Transfer-Encoding"
+        else if V.len encodings == 1 and S.toLower (V.getOr "" encodings 0) == "chunked"
+          then Ok Framing.Chunks
+          else refuse 501 "a Transfer-Encoding other than chunked")
+    else case V.get lengths 0 of
+      Nothing -> Ok Framing.NoBody
+      Just first ->
+        if V.any (\(l : String) -> l != first) lengths
+          then refuse 400 "two different Content-Lengths"
+          else if S.isEmpty first or S.byteLength first > 18 or not (allBytes digitByte first)
+            then refuse 400 "the Content-Length is not a number"
+            else let
+              n = M.withDefault 0 (S.toInt first)
+            in if n > cfg.maxBody then refuse 413 "the body is too large" else Ok (Framing.Length n)
+
+-- A request target's authority (empty but for a whole URL), path and query:
+-- of a path, `/a?b`, or of a whole URL, `http://host/a?b`. `Nothing` for
+-- anything else, a `#` anywhere -- a fragment is not the client's to send --
+-- and a URL with a user in it (`http://u@host/`).
+@pub(pkg)
+targetOf : (t : String) -> Maybe (String, String, String)
+targetOf t =
+  case partsOf t of
+    Nothing -> Nothing
+    Just ap ->
+      let
+        p = snd ap
+      in case S.indexOf "?" p of
+        Just i -> Just (fst ap, S.take p i, S.drop p (i + 1))
+        Nothing -> Just (fst ap, p, "")
+
+partsOf : (t : String) -> Maybe (String, String)
+partsOf t =
+  let
+    low = S.toLower t
+  in if S.contains "#" t
+    then Nothing
+    else if S.startsWith "/" t
+      then Just ("", t)
+      else if S.startsWith "http://" low or S.startsWith "https://" low
+        then let
+          rest = S.drop t (M.withDefault 0 (S.indexOf "://" t) + 3)
+        in let
+          cut = min (cutAt "/" rest) (cutAt "?" rest)
+        in let
+          authority = S.take rest cut
+        in if cut == 0 or S.contains "@" authority
+          then Nothing
+          else let
+            after = S.drop rest cut
+          in Just (authority, if S.startsWith "/" after then after else "/" ++ after)
+        else Nothing
+
+cutAt : (mark : String) -> (rest : String) -> Int
+cutAt mark rest =
+  case S.indexOf mark rest of
+    Just i -> i
+    Nothing -> S.byteLength rest
+
+-- A `Host` value, RFC 3986's `host [":" port]`: a name of letters, digits,
+-- `-._~!$&'()*+,;=` and escapes, or an IPv6 address in brackets; then
+-- perhaps a port, 0 to 65535. Nothing that could make it mean a path, a user
+-- or another authority.
+@pub(pkg)
+validHost : (h : String) -> Bool
+validHost h =
+  if S.startsWith "[" h
+    then (case S.indexOf "]" h of
+      Nothing -> False
+      Just i -> ipv6 (S.slice h 1 i) and portPart (S.drop h (i + 1)))
+    else case S.indexOf ":" h of
+      Just i -> regName (S.take h i) and portPart (S.drop h i)
+      Nothing -> regName h
+
+portPart : (rest : String) -> Bool
+portPart rest =
+  if S.isEmpty rest
+    then True
+    else if not (S.startsWith ":" rest)
+      then False
+      else let
+        d = S.drop rest 1
+      in not (S.isEmpty d) and S.byteLength d <= 5 and allBytes digitByte d and M.withDefault 65536 (S.toInt d) <= 65535
+
+ipv6 : (a : String) -> Bool
+ipv6 a =
+  S.contains ":" a and allBytes (\(n : Int) ->
+    (n >= 48 and n <= 58) or (n >= 65 and n <= 70) or (n >= 97 and n <= 102) or n == 46) a
+
+regName : (n : String) -> Bool
+regName n = allBytes regByte n
+
+regByte : (c : Int) -> Bool
+regByte c =
+  (c >= 48 and c <= 57)
+    or (c >= 65 and c <= 90)
+    or (c >= 97 and c <= 122)
+    or c == 33
+    or c == 36
+    or (c >= 37 and c <= 46)
+    or c == 59
+    or c == 61
+    or c == 95
+    or c == 126
+
+-- A request read: the request, what came after it, whether the connection
+-- is to be kept for another, and whether the client speaks HTTP/1.0.
+record Read = { readRequest : Request, readAfter : Array UInt8, readKeep : Bool, readOld : Bool }
+
+-- A request from `s`.
+readRequestFrom
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (have : Array UInt8)
+  -> Result Failure Read ! {Net | e}
+readRequestFrom cfg s peer have =
+  case readHead cfg s have of
+    Err f -> Err f
+    Ok (head, rest) ->
+      let
+        all = V.fromList (S.split "\r\n" (bytesToString head))
+      in let
+        lines = if V.getOr "x" all 0 == "" then V.drop all 1 else all
+      in let
+        words = V.fromList (S.split " " (V.getOr "" lines 0))
+      in if V.len words != 3
+        then refuse 400 "not a request line"
+        else let
+          method = V.getOr "" words 0
+        in let
+          target = V.getOr "" words 1
+        in let
+          version = V.getOr "" words 2
+        in if not (isToken method)
+          then refuse 400 "the method is not a token"
+          else if anyByte (\(b : Int) -> b < 33 or b == 127) target
+            then refuse 400 "the target has a control character in it"
+            else if version != "HTTP/1.1" and version != "HTTP/1.0"
+              then refuse 505 "only HTTP/1.1 and HTTP/1.0 are spoken here"
+              else case targetOf target of
+                Nothing -> refuse 400 "the target is not a path or a URL"
+                Just aimed ->
+                  case headersOf (V.drop lines 1) of
+                    Err f -> Err f
+                    Ok sent -> withHeaders cfg s peer method version aimed sent rest
+
+withHeaders
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (method : String)
+  -> (version : String)
+  -> (aimed : (String, String, String))
+  -> (sent : Vector (String, String))
+  -> (rest : Array UInt8)
+  -> Result Failure Read ! {Net | e}
+withHeaders cfg s peer method version (authority, path, query) sent rest =
+  let
+    old = version == "HTTP/1.0"
+  in let
+    hosts = allOf "Host" sent
+  in let
+    headers = withAuthority authority sent
+  in if V.len hosts > 1
+    then refuse 400 "a request has at most one Host"
+    else if not old and V.len hosts != 1
+      then refuse 400 "an HTTP/1.1 request has one Host"
+      else if not (V.all validHost hosts) or not (validHost authority)
+        then refuse 400 "the Host is not a host"
+        else case framingOf cfg old headers of
+          Err f -> Err f
+          Ok framing ->
+            let
+              u = if old then Ok () else continueIfAsked s headers framing
+            in case bodyOf cfg s framing rest of
+              Err f -> Err f
+              Ok (body, after) ->
+                let
+                  connection = S.toLower (S.join "," (V.toList (allOf "Connection" headers)))
+                in let
+                  keep =
+                    if old
+                      then S.contains "keep-alive" connection
+                      else not (S.contains "close" connection)
+                in Ok (Read { readRequest = requestOf method path query headers body peer, readAfter = after, readKeep = keep, readOld = old })
+
+-- `headers` with their `Host` as `authority` says, where the target was a
+-- whole URL: RFC 9112 has the target's authority win.
+withAuthority
+   : (authority : String)
+  -> (headers : Vector (String, String))
+  -> Vector (String, String)
+withAuthority authority headers =
+  if S.isEmpty authority
+    then headers
+    else V.pushBack (V.filter (\(h : (String, String)) ->
+      S.toLower (fst h) != "host") headers) ("Host", authority)
+
+-- A client that sent `Expect: 100-continue`, and has a body to send, waits to
+-- be told to.
+continueIfAsked
+   : (s : Stream)
+  -> (headers : Vector (String, String))
+  -> (framing : Framing)
+  -> Result String () ! {Net | e}
+continueIfAsked s headers framing =
+  let
+    asked = M.withDefault "" (M.map S.toLower (Http.header "Expect" headers)) == "100-continue"
+  in let
+    hasBody =
+      (case framing of
+        Framing.NoBody -> False
+        other -> True)
+  in if asked and hasBody then Net.writeText s "HTTP/1.1 100 Continue\r\n\r\n" else Ok ()
+
+bodyOf
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (framing : Framing)
+  -> (rest : Array UInt8)
+  -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
+bodyOf cfg s framing rest =
+  case framing of
+    Framing.NoBody -> Ok (bytesEmpty, rest)
+    Framing.Length n ->
+      (case takeBytes s rest 0 n of
+        Err f -> Err f
+        Ok (body, buf, at) -> Ok (body, bytesSlice buf at (bytesLength buf)))
+    Framing.Chunks -> readChunked cfg s rest
+
+-- --- writing a response ------------------------------------------------------
+
+-- `Content-Length`, `Transfer-Encoding` and `Connection`: the server's to say.
+framing : (name : String) -> Bool
+framing name =
+  let n = S.toLower name in n == "content-length" or n == "transfer-encoding" or n == "connection"
+
+-- `r` if it can be sent, else a 500, the reason logged.
+safe : (r : Response) -> Response ! {Log | e}
+safe r =
+  case checkResponse r of
+    Ok ok -> ok
+    Err why -> let u = Log.error ("a response was not sent: " ++ why) in internalError ()
+
+headLines : (headers : Vector (String, String)) -> String
+headLines headers =
+  S.concatAll (V.toList (V.map (\(h : (String, String)) ->
+    fst h ++ ": " ++ snd h ++ "\r\n") headers))
+
+-- `r`, answering `method` from a client of HTTP/1.0 if `old`, to `s`.
+-- Whether the connection can be kept after.
+writeResponse
+   : (s : Stream)
+  -> (method : String)
+  -> (old : Bool)
+  -> (r : Response)
+  -> (keep : Bool)
+  -> Result String Bool ! Eff
+writeResponse s method old r keep =
+  let
+    resp = safe r
+  in let
+    st = responseStatus resp
+  in let
+    noBody = st == 204 or st == 304
+  in let
+    bodiless = method == "HEAD" or noBody
+  in let
+    dated =
+      if M.isJust (responseHeader "Date" resp)
+        then V.empty
+        else V.singleton ("Date", httpDate (now ()))
+  in let
+    own =
+      V.append (V.filter (\(h : (String, String)) ->
+        not (framing (fst h))) (responseHeaders resp)) dated
+  in let
+    start = "HTTP/1.1 " ++ showInt st ++ " " ++ reason st ++ "\r\n"
+  in case responseBody resp of
+    Body.Fixed b ->
+      let
+        sized = if noBody then V.empty else V.singleton ("Content-Length", showInt (bytesLength b))
+      in let
+        head =
+          start ++ headLines (V.append (V.append own sized) (V.singleton (connectionHeader keep))) ++ "\r\n"
+      in (case Net.writeText s head of
+        Err why -> Err why
+        Ok v ->
+          if bodiless or bytesLength b == 0
+            then Ok keep
+            else case Net.write s b of
+              Err why -> Err why
+              Ok w -> Ok keep)
+    Body.Chunked next ->
+      if bodiless
+        then (case Net.writeText s (start ++ headLines (V.pushBack own (connectionHeader keep)) ++ "\r\n") of
+          Err why -> Err why
+          Ok v -> Ok keep)
+        else if old
+          then -- HTTP/1.0 has no chunks: the body is written as it comes, and ends
+          -- where the connection does (RFC 9112, 6.3). A write that fails --
+          -- the client has gone -- stops it.
+          (case Net.writeText s (start ++ headLines (V.pushBack own (connectionHeader False)) ++ "\r\n") of
+            Err why -> Err why
+            Ok v ->
+              case writeRaw s next of
+                Err why -> Err why
+                Ok w -> Ok False)
+          else let
+            head =
+              start ++ headLines (V.append own (V.fromList #[
+                ("Transfer-Encoding", "chunked"),
+                connectionHeader keep
+              ])) ++ "\r\n"
+          in case Net.writeText s head of
+            Err why -> Err why
+            Ok v -> writeChunks s next keep
+
+connectionHeader : (keep : Bool) -> (String, String)
+connectionHeader keep = ("Connection", if keep then "keep-alive" else "close")
+
+@terminating
+writeChunks
+   : (s : Stream)
+  -> (next : (u : ()) -> Maybe (Array UInt8) ! Eff)
+  -> (keep : Bool)
+  -> Result String Bool ! Eff
+writeChunks s next keep =
+  case next () of
+    Nothing ->
+      (case Net.writeText s "0\r\n\r\n" of
+        Err why -> Err why
+        Ok v -> Ok keep)
+    Just chunk ->
+      if bytesLength chunk == 0
+        then writeChunks s next keep
+        else case Net.writeText s (hexText (bytesLength chunk) ++ "\r\n") of
+          Err why -> Err why
+          Ok v ->
+            case Net.write s chunk of
+              Err why -> Err why
+              Ok w ->
+                case Net.writeText s "\r\n" of
+                  Err why -> Err why
+                  Ok x -> writeChunks s next keep
+
+@terminating
+writeRaw : (s : Stream) -> (next : (u : ()) -> Maybe (Array UInt8) ! Eff) -> Result String () ! Eff
+writeRaw s next =
+  case next () of
+    Nothing -> Ok ()
+    Just chunk ->
+      if bytesLength chunk == 0
+        then writeRaw s next
+        else case Net.write s chunk of
+          Err why -> Err why
+          Ok v -> writeRaw s next
+
+@terminating
+hexText : (n : Int) -> String
+hexText n =
+  if n < 16
+    then S.slice "0123456789abcdef" n (n + 1)
+    else hexText (n / 16) ++ S.slice "0123456789abcdef" (n % 16) (n % 16 + 1)
+
+-- The phrase a status is said with.
+@pub
+reason : (status : Int) -> String
+reason status =
+  if status == 413
+    then "Content Too Large"
+    else if status == 414
+      then "URI Too Long"
+      else if status == 415
+        then "Unsupported Media Type"
+        else if status == 418
+          then "I'm a teapot"
+          else if status == 421
+            then "Misdirected Request"
+            else if status == 422
+              then "Unprocessable Content"
+              else if status == 426
+                then "Upgrade Required"
+                else if status == 428
+                  then "Precondition Required"
+                  else if status == 429
+                    then "Too Many Requests"
+                    else if status == 431
+                      then "Request Header Fields Too Large"
+                      else if status == 451
+                        then "Unavailable For Legal Reasons"
+                        else if status == 505
+                          then "HTTP Version Not Supported"
+                          else if status == 410
+                            then "Gone"
+                            else if status == 411
+                              then "Length Required"
+                              else if status == 412
+                                then "Precondition Failed"
+                                else if status == 406 then "Not Acceptable" else Http.reason status
+
+-- A time as an HTTP date: `Sun, 06 Nov 1994 08:49:37 GMT`.
+@pub
+httpDate : (ms : Int) -> String
+httpDate ms =
+  -- `2026-09-14T17:04:05.123Z`, and `Mon 14 Sep 2026 17:04:05 UTC`
+  let
+    iso = Time.formatTimestamp ms
+  in let
+    dash = M.withDefault 4 (S.indexOfFrom "-" iso 1)
+  in let
+    year = showInt (M.withDefault 0 (S.toInt (S.take iso dash)))
+  in let
+    month = M.withDefault 1 (S.toInt (S.slice iso (dash + 1) (dash + 3)))
+  in let
+    day = S.slice iso (dash + 4) (dash + 6)
+  in let
+    clock = S.slice iso (dash + 7) (dash + 15)
+  in S.take (Time.formatReadable ms) 3 ++ ", " ++ day ++ " " ++ S.take (Time.monthName month) 3 ++ " " ++ year ++ " " ++ clock ++ " GMT"
+
+-- --- a connection ------------------------------------------------------------
+
+-- The requests of one connection, each answered, until it is closed. It
+-- tells its supervisor of each request, and of its end; a handler that
+-- gives up (`abort`) ends it as a failure would.
+connection
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (h : (r : Request) -> Response ! Eff)
+  -> (events : Channel Event)
+  -> (tokens : Channel (Maybe Int))
+  -> () ! Runtime
+connection cfg s peer h events tokens =
+  let
+    u = Thread.send tokens (Watch.token ())
+  in let
+    ok = answered cfg s peer h events
+  in let v = Net.close s in Thread.send events (Event.Ended ok)
+
+-- The requests of the connection: `True` if they ended, `False` if a handler
+-- gave up.
+answered
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (h : (r : Request) -> Response ! Eff)
+  -> (events : Channel Event)
+  -> Bool ! Runtime
+answered cfg s peer h events =
+  handle requests cfg s peer h events bytesEmpty with
+    return x -> True
+    abort m k -> let w = putErr ("a connection was given up: " ++ m ++ "\n") in False
+
+@terminating
+requests
+   : (cfg : Config)
+  -> (s : Stream)
+  -> (peer : String)
+  -> (h : (r : Request) -> Response ! Eff)
+  -> (events : Channel Event)
+  -> (have : Array UInt8)
+  -> () ! Eff
+requests cfg s peer h events have =
+  let
+    t = Net.setTimeout s cfg.timeout
+  in let
+    k = Thread.send events Event.Begun
+  in case readRequestFrom cfg s peer have of
+    Err Failure.Gone -> ()
+    Err (Failure.Refuse status why) ->
+      let
+        u = Log.debug ("refused a request from " ++ peer ++ ": " ++ why)
+      in let w = writeResponse s "GET" False (text status (why ++ "\n")) False in linger s
+    Ok got ->
+      let
+        req = got.readRequest
+      in let
+        a =
+          Thread.send events (Event.Answering (clean (requestMethod req) ++ " " ++ clean (requestPath req)))
+      in let
+        resp = h req
+      in let
+        b = Thread.send events Event.Answered
+      in case writeResponse s (requestMethod req) got.readOld resp got.readKeep of
+        Err why -> Log.debug ("a response was not sent: " ++ why)
+        Ok True -> requests cfg s peer h events got.readAfter
+        Ok False -> ()
+
+-- Before closing on a client that may still be sending -- a body refused
+-- unread -- read what it sends for a moment, so that the close does not reset
+-- the connection before it has read the answer: up to a megabyte, for at
+-- most a second.
+linger : (s : Stream) -> () ! Eff
+linger s = let t = Net.setTimeout s 200 in lingerFor s 1048576 (monotonic () + 1000000000)
+
+@terminating
+lingerFor : (s : Stream) -> (left : Int) -> (stopAt : Int) -> () ! Eff
+lingerFor s left stopAt =
+  if left <= 0 or monotonic () > stopAt
+    then ()
+    else case Net.read s 65536 of
+      Err why -> ()
+      Ok more -> if bytesLength more == 0 then () else lingerFor s (left - bytesLength more) stopAt

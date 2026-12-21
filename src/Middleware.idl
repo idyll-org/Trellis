@@ -1,0 +1,310 @@
+-- Trellis.Middleware: functions from a handler to a handler.
+--
+--   logRequests (timing (securityHeaders (cors corsDefaults (recover (router routes)))))
+--
+-- Each wraps the handler it is given, so the last applied is the outermost:
+-- above, `logRequests` sees every request first and every response last.
+
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Log as Log
+use Std.Time as Time
+use Std.Thread as Thread
+use Std.Exn (Exn)
+use Std.Bool (not)
+use Std.Collections.Array as A
+use Std.Tuple (fst, snd)
+use Std.Bytes (stringToBytes, bytesToString, bytesLength)
+use Trellis.Request (Request, header, requestMethod, requestPath, requestBody)
+use Trellis.Response (Response, text, status, setHeader, withHeader, responseHeader, responseStatus)
+use Trellis.Watch as Watch
+
+-- What a failure answers: nothing about what failed.
+@pub
+internalError : () -> Response
+internalError u = text 500 "internal server error\n"
+
+-- --- failures ----------------------------------------------------------------
+
+-- `h`, with what it throws (`Std.Exn.throw`) answered `500 Internal Server
+-- Error`. What was thrown is logged, at the error level, and not sent: a
+-- client learns that something failed, not what.
+@pub
+recover
+   : (h : (r : Request) -> Response ! {Exn String, Log | e})
+  -> (req : Request)
+  -> Response ! {Log | e}
+recover h req =
+  handle h req with
+    return x -> x
+    throw why k ->
+      let
+        u =
+          Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed: " ++ clean why)
+      in internalError ()
+
+-- What an isolated handler's thread says: its answer, that it failed, or
+-- (to the thread that watches it) the token it is watched by.
+data Answer = Gave Response | Failed
+
+-- `h`, on a thread of its own for each request, so that a failure no handler
+-- can catch -- a division by zero, an index out of range, a give-up
+-- (`abort`) -- answers `500 Internal Server Error` instead of ending the
+-- connection with no answer. The request, and the response, are copied
+-- between the threads; what `h` captures has to be something a thread may be
+-- given (a `TVar` may; a `Ref` may not). The handler's thread is cancelled
+-- if the request's is -- by the server's deadline, say -- so isolated work
+-- ends with its request.
+@pub
+isolate : (h : (r : Request) -> Response ! Eff) -> (req : Request) -> Response ! Eff
+isolate h req =
+  let
+    answers = Thread.newChannel ()
+  in let
+    tokens = Thread.newChannel ()
+  in let
+    mine = Watch.token ()
+  in let
+    t = Thread.spawn (\(u : ()) -> worker h req answers tokens)
+  in let
+    g = Thread.spawn (\(u : ()) -> guard mine (Thread.receive tokens) answers t)
+  in let
+    got = Thread.receive answers
+  in let
+    c = Thread.cancel g
+  in let
+    d = Watch.release mine
+  in case got of
+    Answer.Gave resp -> resp
+    Answer.Failed ->
+      let
+        u =
+          Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed in its handler")
+      in internalError ()
+
+-- The isolated handler's thread: it says which token it is watched by, then
+-- what `h` answers, or that it gave up.
+worker
+   : (h : (r : Request) -> Response ! Eff)
+  -> (req : Request)
+  -> (answers : Channel Answer)
+  -> (tokens : Channel (Maybe Int))
+  -> () ! Runtime
+worker h req answers tokens =
+  let
+    u = Thread.send tokens (Watch.token ())
+  in handle Thread.send answers (Answer.Gave (h req)) with
+    return x -> x
+    abort m k ->
+      let
+        w = putErr ("an isolated handler gave up: " ++ m ++ "\n")
+      in Thread.send answers Answer.Failed
+
+-- Watching both: the request's thread, which `parent` belongs to, whose end
+-- cancels the handler's; and the handler's, which `child` belongs to, whose
+-- end before it answered is a failure.
+@terminating
+guard
+   : (parent : Maybe Int)
+  -> (child : Maybe Int)
+  -> (answers : Channel Answer)
+  -> (t : Task ())
+  -> () ! Runtime
+guard parent child answers t =
+  let
+    u = sleep Watch.every
+  in if not (Watch.alive parent)
+    then Thread.cancel t
+    else if not (Watch.alive child)
+      then Thread.send answers Answer.Failed
+      else guard parent child answers t
+
+-- --- limits ------------------------------------------------------------------
+
+-- `h`, for requests whose body is at most `most` bytes; `413 Content Too
+-- Large` for the rest. `Trellis.Server` refuses such a body before reading
+-- it, which is better; this is for a server that reads it first, as
+-- `Std.Http`'s does.
+@pub
+limitBody : (most : Int) -> (h : (r : Request) -> Response ! e) -> (req : Request) -> Response ! e
+limitBody most h req =
+  if bytesLength (requestBody req) > most then text 413 "the body is too large\n" else h req
+
+-- --- logging and timing ------------------------------------------------------
+
+-- `h`, logging each request at the info level when it is answered: its
+-- method, its path (not its query, where secrets are sometimes sent), the
+-- status and how long it took. `GET /users/7 200 1.21ms`
+@pub
+logRequests
+   : (h : (r : Request) -> Response ! {Log, Time | e})
+  -> (req : Request)
+  -> Response ! {Log, Time | e}
+logRequests h req =
+  let
+    began = monotonic ()
+  in let
+    resp = h req
+  in let
+    took = monotonic () - began
+  in let
+    u =
+      Log.info (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " " ++ showInt (responseStatus resp) ++ " " ++ Time.formatNanos took)
+  in resp
+
+-- `h`, saying how long it took in a `Server-Timing` header, which a
+-- browser's tools show: `Server-Timing: app;dur=1.207`, in milliseconds.
+@pub
+timing : (h : (r : Request) -> Response ! {Time | e}) -> (req : Request) -> Response ! {Time | e}
+timing h req =
+  let
+    began = monotonic ()
+  in let
+    resp = h req
+  in let
+    micros = (monotonic () - began) / 1000
+  in withHeader "Server-Timing" ("app;dur=" ++ showInt (micros / 1000) ++ "." ++ pad3 (micros % 1000)) resp
+
+pad3 : (n : Int) -> String
+pad3 n = if n < 10 then "00" ++ showInt n else if n < 100 then "0" ++ showInt n else showInt n
+
+-- `s` with its control characters as `?`, so that what a client sent cannot
+-- forge a line of the log.
+@pub
+clean : (s : String) -> String
+clean s = bytesToString (A.map cleanByte (stringToBytes s))
+
+cleanByte : (b : UInt8) -> UInt8
+cleanByte b = let n = toInt b in if n < 32 or n == 127 then toUInt8 63 else b
+
+-- --- headers -----------------------------------------------------------------
+
+-- `h`, its responses saying what a browser should not allow them -- each
+-- unless the response says otherwise itself:
+--
+--   X-Content-Type-Options: nosniff          a type is not guessed
+--   X-Frame-Options: DENY                    not shown in another site's frame
+--   Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
+--   Referrer-Policy: no-referrer
+--   Cross-Origin-Opener-Policy: same-origin
+@pub
+securityHeaders : (h : (r : Request) -> Response ! e) -> (req : Request) -> Response ! e
+securityHeaders h req = V.foldl unlessSaid (h req) securityDefaults
+
+securityDefaults : Vector (String, String)
+securityDefaults =
+  V.fromList #[
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cross-Origin-Opener-Policy", "same-origin")
+  ]
+
+unlessSaid : (resp : Response) -> (nv : (String, String)) -> Response
+unlessSaid resp nv =
+  if M.isJust (responseHeader (fst nv) resp) then resp else withHeader (fst nv) (snd nv) resp
+
+-- --- CORS --------------------------------------------------------------------
+
+-- Which other sites' pages may call this one from a browser. An origin is
+-- written as a browser sends it, `https://example.com`; `"*"` is any origin,
+-- but never with credentials, where only those named are let in.
+@pub
+record Cors = { corsOrigins : Vector String, corsMethods : Vector String, corsHeaders : Vector String, corsCredentials : Bool, corsMaxAge : Int }
+
+-- Any origin, the usual methods, `Content-Type`, no credentials, and a
+-- preflight remembered for ten minutes.
+@pub
+corsDefaults : Cors
+corsDefaults =
+  Cors {
+    corsOrigins = V.singleton "*",
+    corsMethods = V.fromList #["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    corsHeaders = V.singleton "Content-Type",
+    corsCredentials = False,
+    corsMaxAge = 600
+    }
+
+-- `c`, letting in `origins` alone.
+@pub
+withOrigins : (origins : Vector String) -> (c : Cors) -> Cors
+withOrigins origins c = { c | corsOrigins = origins }
+
+-- `c`, letting in `methods`.
+@pub
+withMethods : (methods : Vector String) -> (c : Cors) -> Cors
+withMethods methods c = { c | corsMethods = methods }
+
+-- `c`, letting a request send `headers`.
+@pub
+withAllowedHeaders : (headers : Vector String) -> (c : Cors) -> Cors
+withAllowedHeaders headers c = { c | corsHeaders = headers }
+
+-- `c`, with credentials or without.
+@pub
+withCredentials : (b : Bool) -> (c : Cors) -> Cors
+withCredentials b c = { c | corsCredentials = b }
+
+-- `c`, a preflight remembered for `seconds`.
+@pub
+withCorsMaxAge : (seconds : Int) -> (c : Cors) -> Cors
+withCorsMaxAge seconds c = { c | corsMaxAge = seconds }
+
+-- `h`, answering CORS: a preflight (`OPTIONS` with
+-- `Access-Control-Request-Method`) is answered `204` here, and every other
+-- request with an `Origin` is answered by `h`, with
+-- `Access-Control-Allow-Origin` added if the origin is let in. An origin that
+-- is not gets no CORS headers, and the browser keeps the response from the
+-- page that asked.
+--
+-- Apply it once, around everything it is to cover. Nested -- a `cors` around
+-- a group's handler and another around the whole router -- the outer one
+-- answers every preflight before the inner is reached, and a response passes
+-- through both, so it says what the outer one lets in, not the inner. And
+-- `corsDefaults` lets any site's page call every route: for an API that
+-- changes anything, name the origins.
+@pub
+cors : (c : Cors) -> (h : (r : Request) -> Response ! e) -> (req : Request) -> Response ! e
+cors c h req =
+  case header "Origin" req of
+    Nothing -> h req
+    Just origin ->
+      let
+        allowed = allowedOrigin c origin
+      in if requestMethod req == "OPTIONS" and M.isJust (header "Access-Control-Request-Method" req)
+        then (case allowed of
+          Nothing -> withHeader "Vary" "Origin" (status 204)
+          Just o -> preflight c o)
+        else case allowed of
+          Nothing -> withHeader "Vary" "Origin" (h req)
+          Just o -> allowing c o (h req)
+
+preflight : (c : Cors) -> (o : String) -> Response
+preflight c o =
+  setHeader "Access-Control-Max-Age" (showInt c.corsMaxAge)
+    (setHeader "Access-Control-Allow-Headers" (S.join ", " (V.toList c.corsHeaders))
+      (setHeader "Access-Control-Allow-Methods" (S.join ", " (V.toList c.corsMethods))
+        (allowing c o (status 204))))
+
+allowing : (c : Cors) -> (o : String) -> (r : Response) -> Response
+allowing c o r =
+  let
+    withOrigin = setHeader "Access-Control-Allow-Origin" o r
+  in let
+    varied = if o == "*" then withOrigin else withHeader "Vary" "Origin" withOrigin
+  in if c.corsCredentials
+    then setHeader "Access-Control-Allow-Credentials" "true" varied
+    else varied
+
+has : (x : String) -> (v : Vector String) -> Bool
+has x v = V.any (\(y : String) -> y == x) v
+
+-- What `Access-Control-Allow-Origin` says to `origin`, if it is let in.
+allowedOrigin : (c : Cors) -> (origin : String) -> Maybe String
+allowedOrigin c origin =
+  if has origin c.corsOrigins and origin != "*"
+    then Just origin
+    else if has "*" c.corsOrigins and not c.corsCredentials then Just "*" else Nothing
