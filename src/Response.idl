@@ -30,8 +30,7 @@ use Trellis.Url (allBytes, isToken)
 -- A body: bytes, or a function the server calls for each next chunk, until it
 -- answers `Nothing`. A streamed body is sent `Transfer-Encoding: chunked`.
 @pub
-data Body = Fixed (Array UInt8) | Chunked ((u : ())
--> Maybe (Array UInt8) ! Eff)
+data Body = Fixed (Array UInt8) | Chunked ((u : ()) -> Maybe (Array UInt8) ! Eff)
 
 @pub
 record Response = { status : Int, headers : Vector (String, String), body : Body }
@@ -65,7 +64,11 @@ respond status contentType body = bytes status contentType (stringToBytes body)
 @pub
 bytes : (status : Int) -> (contentType : String) -> (body : Array UInt8) -> Response
 bytes status contentType body =
-  Response { status = status, headers = V.singleton ("Content-Type", contentType), body = Body.Fixed body }
+  Response {
+    status = status,
+    headers = V.singleton ("Content-Type", contentType),
+    body = Body.Fixed body
+  }
 
 @pub
 text : (status : Int) -> (body : String) -> Response
@@ -105,7 +108,11 @@ stream
   -> (next : (u : ()) -> Maybe (Array UInt8) ! Eff)
   -> Response
 stream status contentType next =
-  Response { status = status, headers = V.singleton ("Content-Type", contentType), body = Body.Chunked next }
+  Response {
+    status = status,
+    headers = V.singleton ("Content-Type", contentType),
+    body = Body.Chunked next
+  }
 
 -- An error as JSON, `{"error": "..."}`: what the request helpers answer with.
 @pub
@@ -182,7 +189,7 @@ record Cookie = {
   secure : Bool,
   httpOnly : Bool,
   sameSite : SameSite
-  }
+}
 
 @pub
 newCookie : (name : String) -> (value : String) -> Cookie
@@ -196,7 +203,7 @@ newCookie name value =
     secure = False,
     httpOnly = True,
     sameSite = SameSite.Lax
-    }
+  }
 
 -- A cookie that tells the browser to forget `name` now.
 @pub

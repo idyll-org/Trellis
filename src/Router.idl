@@ -93,7 +93,11 @@ fit pieces segs i j got prefix =
       Piece.Rest name ->
         let
           rest = V.drop segs j
-        in Just (V.pushBack got (Got { gotName = name, gotValue = S.join "/" (V.toList (V.map Url.decodeSegment rest)), gotRaw = S.join "/" (V.toList rest) }), V.empty)
+        in Just (V.pushBack got (Got {
+          gotName = name,
+          gotValue = S.join "/" (V.toList (V.map Url.decodeSegment rest)),
+          gotRaw = S.join "/" (V.toList rest)
+        }), V.empty)
       piece ->
         if j >= V.len segs
           then Nothing
@@ -106,10 +110,18 @@ fit pieces segs i j got prefix =
             Piece.Capture name ->
               if S.isEmpty seg
                 then Nothing
-                else fit pieces segs (i + 1) (j + 1) (V.pushBack got (Got { gotName = name, gotValue = seg, gotRaw = raw })) prefix
+                else fit pieces segs (i + 1) (j + 1) (V.pushBack got (Got {
+                  gotName = name,
+                  gotValue = seg,
+                  gotRaw = raw
+                })) prefix
             Piece.IntCapture name ->
               if M.isJust (Url.wholeNumber raw)
-                then fit pieces segs (i + 1) (j + 1) (V.pushBack got (Got { gotName = name, gotValue = seg, gotRaw = raw })) prefix
+                then fit pieces segs (i + 1) (j + 1) (V.pushBack got (Got {
+                  gotName = name,
+                  gotValue = seg,
+                  gotRaw = raw
+                })) prefix
                 else Nothing
             Piece.Rest other -> Nothing
 

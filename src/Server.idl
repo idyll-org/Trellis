@@ -93,14 +93,30 @@ use Trellis.Watch as Watch
 --
 -- Change one of `defaults` with `withHost`, `withPort` and the rest.
 @pub
-record Config = { host : String, port : Int, maxBody : Int, maxHead : Int, timeout : Int, deadline : Int, maxConnections : Int }
+record Config = {
+  host : String,
+  port : Int,
+  maxBody : Int,
+  maxHead : Int,
+  timeout : Int,
+  deadline : Int,
+  maxConnections : Int
+}
 
 -- `127.0.0.1:8080`; a body of up to 1 MiB and a head of up to 32 KiB; 30
 -- seconds for a read and 60 for a request; 1024 connections at once.
 @pub
 defaults : Config
 defaults =
-  Config { host = "127.0.0.1", port = 8080, maxBody = 1048576, maxHead = 32768, timeout = 30000, deadline = 60000, maxConnections = 1024 }
+  Config {
+    host = "127.0.0.1",
+    port = 8080,
+    maxBody = 1048576,
+    maxHead = 32768,
+    timeout = 30000,
+    deadline = 60000,
+    maxConnections = 1024
+  }
 
 @pub
 withHost : (h : String) -> (cfg : Config) -> Config
@@ -280,7 +296,10 @@ asHttp h r =
       in let
         own = V.filter (\(hd : (String, String)) -> not (framing (fst hd))) (responseHeaders resp)
       in if method == "HEAD"
-        then Http.Response.Response (responseStatus resp) (V.pushBack own ("Content-Length", showInt (bytesLength (snd gathered)))) bytesEmpty
+        then Http.Response.Response
+          (responseStatus resp)
+          (V.pushBack own ("Content-Length", showInt (bytesLength (snd gathered))))
+          bytesEmpty
         else Http.Response.Response (responseStatus resp) own (snd gathered)
 
 -- A response and its body's bytes, a stream gathered.
@@ -857,7 +876,12 @@ withHeaders cfg s peer method version (authority, path, query) sent rest =
                     if old
                       then S.contains "keep-alive" connection
                       else not (S.contains "close" connection)
-                in Ok (Read { readRequest = requestOf method path query headers body peer, readAfter = after, readKeep = keep, readOld = old })
+                in Ok (Read {
+                  readRequest = requestOf method path query headers body peer,
+                  readAfter = after,
+                  readKeep = keep,
+                  readOld = old
+                })
 
 -- `headers` with their `Host` as `authority` says, where the target was a
 -- whole URL: RFC 9112 has the target's authority win.
