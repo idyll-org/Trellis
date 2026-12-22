@@ -213,7 +213,13 @@ unlessSaid resp nv =
 -- written as a browser sends it, `https://example.com`; `"*"` is any origin,
 -- but never with credentials, where only those named are let in.
 @pub
-record Cors = { corsOrigins : Vector String, corsMethods : Vector String, corsHeaders : Vector String, corsCredentials : Bool, corsMaxAge : Int }
+record Cors = {
+  corsOrigins : Vector String,
+  corsMethods : Vector String,
+  corsHeaders : Vector String,
+  corsCredentials : Bool,
+  corsMaxAge : Int
+}
 
 -- Any origin, the usual methods, `Content-Type`, no credentials, and a
 -- preflight remembered for ten minutes.
@@ -226,7 +232,7 @@ corsDefaults =
     corsHeaders = V.singleton "Content-Type",
     corsCredentials = False,
     corsMaxAge = 600
-    }
+  }
 
 -- `c`, letting in `origins` alone.
 @pub

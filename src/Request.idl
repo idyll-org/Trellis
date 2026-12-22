@@ -37,7 +37,7 @@ record Request = {
   params : Vector (String, String),
   rawParams : Vector (String, String),
   remote : String
-  }
+}
 
 @pub
 requestMethod : (r : Request) -> String
@@ -95,7 +95,16 @@ requestOf
   -> (remote : String)
   -> Request
 requestOf method path query headers body remote =
-  Request { method = method, path = path, query = query, headers = headers, body = body, params = V.empty, rawParams = V.empty, remote = remote }
+  Request {
+    method = method,
+    path = path,
+    query = query,
+    headers = headers,
+    body = body,
+    params = V.empty,
+    rawParams = V.empty,
+    remote = remote
+  }
 
 -- A request for `method` of `target`, `/path?query`, with no headers and no
 -- body: what a test hands a handler, with `withBody` and `withRequestHeader`
