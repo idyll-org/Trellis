@@ -129,8 +129,9 @@ guard parent child answers t =
 -- `Std.Http`'s does.
 @pub
 limitBody : (most : Int) -> (h : (r : Request) -> Response ! e) -> (req : Request) -> Response ! e
-limitBody most h req =
-  if bytesLength (requestBody req) > most then text 413 "the body is too large\n" else h req
+limitBody most h req
+  | bytesLength (requestBody req) > most = text 413 "the body is too large\n"
+  | otherwise = h req
 
 -- --- logging and timing ------------------------------------------------------
 
@@ -168,7 +169,10 @@ timing h req =
   in withHeader "Server-Timing" ("app;dur=" ++ showInt (micros / 1000) ++ "." ++ pad3 (micros % 1000)) resp
 
 pad3 : (n : Int) -> String
-pad3 n = if n < 10 then "00" ++ showInt n else if n < 100 then "0" ++ showInt n else showInt n
+pad3 n
+  | n < 10 = "00" ++ showInt n
+  | n < 100 = "0" ++ showInt n
+  | otherwise = showInt n
 
 -- `s` with its control characters as `?`, so that what a client sent cannot
 -- forge a line of the log.
@@ -204,8 +208,9 @@ securityDefaults =
   ]
 
 unlessSaid : (resp : Response) -> (nv : (String, String)) -> Response
-unlessSaid resp nv =
-  if M.isJust (responseHeader (fst nv) resp) then resp else withHeader (fst nv) (snd nv) resp
+unlessSaid resp nv
+  | M.isJust (responseHeader (fst nv) resp) = resp
+  | otherwise = withHeader (fst nv) (snd nv) resp
 
 -- --- CORS --------------------------------------------------------------------
 
@@ -310,7 +315,7 @@ has x v = V.any (\(y : String) -> y == x) v
 
 -- What `Access-Control-Allow-Origin` says to `origin`, if it is let in.
 allowedOrigin : (c : Cors) -> (origin : String) -> Maybe String
-allowedOrigin c origin =
-  if has origin c.corsOrigins and origin != "*"
-    then Just origin
-    else if has "*" c.corsOrigins and not c.corsCredentials then Just "*" else Nothing
+allowedOrigin c origin
+  | has origin c.corsOrigins and origin != "*" = Just origin
+  | has "*" c.corsOrigins and not c.corsCredentials = Just "*"
+  | otherwise = Nothing

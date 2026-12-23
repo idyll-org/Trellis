@@ -8,8 +8,9 @@ use Std.Collections.Vector (Vector)
 @pub
 @terminating
 repeat : (s : String) -> (n : Int) -> String
-repeat s n =
-  if n <= 0 then "" else let h = repeat s (n / 2) in if n % 2 == 0 then h ++ h else h ++ h ++ s
+repeat s n
+  | n <= 0 = ""
+  | otherwise = let h = repeat s (n / 2) in if n % 2 == 0 then h ++ h else h ++ h ++ s
 
 -- A list as a vector.
 @pub

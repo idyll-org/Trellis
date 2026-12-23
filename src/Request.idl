@@ -192,10 +192,9 @@ cookies : (r : Request) -> Vector (String, String)
 cookies r = V.concatMap cookiesOf r.headers
 
 cookiesOf : (h : (String, String)) -> Vector (String, String)
-cookiesOf h =
-  if S.toLower (fst h) != "cookie"
-    then V.empty
-    else V.concatMap cookieOf (V.fromList (S.split ";" (snd h)))
+cookiesOf h
+  | S.toLower (fst h) != "cookie" = V.empty
+  | otherwise = V.concatMap cookieOf (V.fromList (S.split ";" (snd h)))
 
 cookieOf : (part : String) -> Vector (String, String)
 cookieOf part =
@@ -208,10 +207,10 @@ cookieOf part =
 
 -- A cookie's value may be written in double quotes.
 unquote : (v : String) -> String
-unquote v =
-  if S.byteLength v >= 2 and S.startsWith "\"" v and S.endsWith "\"" v
-    then S.slice v 1 (S.byteLength v - 1)
-    else v
+unquote v
+  | S.byteLength v >= 2 and S.startsWith "\"" v and S.endsWith "\"" v =
+    S.slice v 1 (S.byteLength v - 1)
+  | otherwise = v
 
 -- The first cookie called `name`.
 @pub
@@ -286,10 +285,10 @@ nesting
   -> (inString : Bool)
   -> (most : Int)
   -> Int
-nesting b i depth deepest inString most =
-  if i >= bytesLength b or deepest > most
-    then deepest
-    else let
+nesting b i depth deepest inString most
+  | i >= bytesLength b or deepest > most = deepest
+  | otherwise =
+    let
       c = byteAt b i
     in if inString
       then (if c == 92
@@ -304,4 +303,6 @@ nesting b i depth deepest inString most =
             else nesting b (i + 1) depth deepest False most
 
 shown : (t : String) -> String
-shown t = if S.isEmpty t then "nothing" else t
+shown t
+  | S.isEmpty t = "nothing"
+  | otherwise = t

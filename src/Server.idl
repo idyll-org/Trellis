@@ -174,10 +174,10 @@ acceptFrom
   -> (h : (r : Request) -> Response ! Eff)
   -> (open : TVar Int)
   -> () ! Eff
-acceptFrom cfg l h open =
-  if not (roomFor cfg l open)
-    then ()
-    else case Net.accept l of
+acceptFrom cfg l h open
+  | not (roomFor cfg l open) = ()
+  | otherwise =
+    case Net.accept l of
       Err why ->
         if closed l
           then ()
@@ -201,12 +201,11 @@ closed l =
 -- `False` if `l` is closed meanwhile.
 @terminating
 roomFor : (cfg : Config) -> (l : Listener) -> (open : TVar Int) -> Bool ! Eff
-roomFor cfg l open =
-  if cfg.maxConnections <= 0
-    then True
-    else if readTVarIO open < cfg.maxConnections
-      then True
-      else if closed l then False else let u = sleep Watch.every in roomFor cfg l open
+roomFor cfg l open
+  | cfg.maxConnections <= 0 = True
+  | readTVarIO open < cfg.maxConnections = True
+  | closed l = False
+  | otherwise = let u = sleep Watch.every in roomFor cfg l open
 
 -- What a connection's thread tells its supervisor: a request begun, what is
 -- being answered, that it was, and that the connection ended (cleanly, or
@@ -274,10 +273,10 @@ watch cfg t tk events answering began =
           else watch cfg t tk events answering began
 
 unanswered : (answering : String) -> () ! Runtime
-unanswered answering =
-  if answering == ""
-    then ()
-    else Log.error (answering ++ " ended with no answer: its handler failed, or it took too long")
+unanswered answering
+  | answering == "" = ()
+  | otherwise =
+    Log.error (answering ++ " ended with no answer: its handler failed, or it took too long")
 
 -- `h` as a `Std.Http` handler, for `Std.Http.serve` or `serveTls`. That server
 -- reads a body whole before `h` is called: put `limitBody` in front of `h`,
@@ -328,10 +327,10 @@ drain
   -> (parts : Vector (Array UInt8))
   -> (got : Int)
   -> Maybe (Array UInt8) ! Eff
-drain next parts got =
-  if got > gatherMost
-    then Nothing
-    else case next () of
+drain next parts got
+  | got > gatherMost = Nothing
+  | otherwise =
+    case next () of
       Just chunk -> drain next (V.pushBack parts chunk) (got + bytesLength chunk)
       Nothing -> Just (joinBytes parts)
 
@@ -353,12 +352,11 @@ refuse status why = Err (Failure.Refuse status why)
 -- Where the first `\r\n\r\n` at or after `i` starts.
 @terminating
 blankAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
-blankAt b i =
-  if i + 3 >= bytesLength b
-    then Nothing
-    else if byteAt b i == 13 and byteAt b (i + 1) == 10 and byteAt b (i + 2) == 13 and byteAt b (i + 3) == 10
-      then Just i
-      else blankAt b (i + 1)
+blankAt b i
+  | i + 3 >= bytesLength b = Nothing
+  | byteAt b i == 13 and byteAt b (i + 1) == 10 and byteAt b (i + 2) == 13 and byteAt b (i + 3) == 10 =
+    Just i
+  | otherwise = blankAt b (i + 1)
 
 -- The head, and what came after it, starting with `have`: what was read
 -- past the request before.
@@ -367,10 +365,9 @@ readHead
   -> (s : Stream)
   -> (have : Array UInt8)
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
-readHead cfg s have =
-  if bytesLength have == 0
-    then headFrom cfg s V.empty 0 bytesEmpty
-    else headWith cfg s V.empty 0 bytesEmpty have
+readHead cfg s have
+  | bytesLength have == 0 = headFrom cfg s V.empty 0 bytesEmpty
+  | otherwise = headWith cfg s V.empty 0 bytesEmpty have
 
 -- `parts` are the `total` bytes so far, `tail` the last three of them.
 @terminating
@@ -425,10 +422,10 @@ takeBytes
   -> (at : Int)
   -> (n : Int)
   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
-takeBytes s buf at n =
-  if bytesLength buf - at >= n
-    then Ok (bytesSlice buf at (at + n), buf, at + n)
-    else let
+takeBytes s buf at n
+  | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
+  | otherwise =
+    let
       first = bytesSlice buf at (bytesLength buf)
     in case gather s (V.singleton first) (bytesLength first) n of
       Err f -> Err f
@@ -442,10 +439,10 @@ gather
   -> (got : Int)
   -> (n : Int)
   -> Result Failure (Array UInt8) ! {Net | e}
-gather s parts got n =
-  if got >= n
-    then Ok (joinBytes parts)
-    else case Net.read s (max 16384 (min 1048576 (n - got))) of
+gather s parts got n
+  | got >= n = Ok (joinBytes parts)
+  | otherwise =
+    case Net.read s (max 16384 (min 1048576 (n - got))) of
       Err why -> Err Failure.Gone
       Ok more ->
         if bytesLength more == 0
@@ -455,10 +452,10 @@ gather s parts got n =
 -- Where the first `\r\n` at or after `i` starts.
 @terminating
 lineEndAt : (b : Array UInt8) -> (i : Int) -> Maybe Int
-lineEndAt b i =
-  if i + 1 >= bytesLength b
-    then Nothing
-    else if byteAt b i == 13 and byteAt b (i + 1) == 10 then Just i else lineEndAt b (i + 1)
+lineEndAt b i
+  | i + 1 >= bytesLength b = Nothing
+  | byteAt b i == 13 and byteAt b (i + 1) == 10 = Just i
+  | otherwise = lineEndAt b (i + 1)
 
 -- A line of at most `most` bytes from `buf` at `at`, without its `\r\n`, and
 -- where the reader is then. `from` is where to look for its end: what was
@@ -568,14 +565,16 @@ chunkSize b =
 
 @terminating
 hexRun : (b : Array UInt8) -> (i : Int) -> Int
-hexRun b i = if i < bytesLength b and hexValue (byteAt b i) >= 0 then hexRun b (i + 1) else i
+hexRun b i
+  | i < bytesLength b and hexValue (byteAt b i) >= 0 = hexRun b (i + 1)
+  | otherwise = i
 
 @terminating
 extensionsFrom : (b : Array UInt8) -> (i : Int) -> Bool
-extensionsFrom b i =
-  if i >= bytesLength b
-    then True
-    else let
+extensionsFrom b i
+  | i >= bytesLength b = True
+  | otherwise =
+    let
       j = spaces b i
     in if j >= bytesLength b or byteAt b j != 59
       then False
@@ -600,21 +599,24 @@ extensionsFrom b i =
 -- Past any spaces and tabs from `i`.
 @terminating
 spaces : (b : Array UInt8) -> (i : Int) -> Int
-spaces b i =
-  if i < bytesLength b and (byteAt b i == 32 or byteAt b i == 9) then spaces b (i + 1) else i
+spaces b i
+  | i < bytesLength b and (byteAt b i == 32 or byteAt b i == 9) = spaces b (i + 1)
+  | otherwise = i
 
 -- Past a token's characters from `i`.
 @terminating
 tokenEnd : (b : Array UInt8) -> (i : Int) -> Int
-tokenEnd b i = if i < bytesLength b and tokenByte (byteAt b i) then tokenEnd b (i + 1) else i
+tokenEnd b i
+  | i < bytesLength b and tokenByte (byteAt b i) = tokenEnd b (i + 1)
+  | otherwise = i
 
 -- Past the end of a quoted string whose opening quote is before `i`.
 @terminating
 quotedEnd : (b : Array UInt8) -> (i : Int) -> Maybe Int
-quotedEnd b i =
-  if i >= bytesLength b
-    then Nothing
-    else let
+quotedEnd b i
+  | i >= bytesLength b = Nothing
+  | otherwise =
+    let
       c = byteAt b i
     in if c == 34
       then Just (i + 1)
@@ -631,10 +633,10 @@ quotable c = c == 9 or (c >= 32 and c != 127)
 
 -- A header line, `name: value`, or why it is refused.
 headerOf : (l : String) -> Result Failure (String, String)
-headerOf l =
-  if S.startsWith " " l or S.startsWith "\t" l
-    then refuse 400 "a header is folded onto the line before"
-    else case S.indexOf ":" l of
+headerOf l
+  | S.startsWith " " l or S.startsWith "\t" l = refuse 400 "a header is folded onto the line before"
+  | otherwise =
+    case S.indexOf ":" l of
       Nothing -> refuse 400 "a header line has no colon"
       Just i ->
         let
@@ -756,24 +758,24 @@ cutAt mark rest =
 -- or another authority.
 @pub(pkg)
 validHost : (h : String) -> Bool
-validHost h =
-  if S.startsWith "[" h
-    then (case S.indexOf "]" h of
+validHost h
+  | S.startsWith "[" h =
+    case S.indexOf "]" h of
       Nothing -> False
-      Just i -> ipv6 (S.slice h 1 i) and portPart (S.drop h (i + 1)))
-    else case S.indexOf ":" h of
+      Just i -> ipv6 (S.slice h 1 i) and portPart (S.drop h (i + 1))
+  | otherwise =
+    case S.indexOf ":" h of
       Just i -> regName (S.take h i) and portPart (S.drop h i)
       Nothing -> regName h
 
 portPart : (rest : String) -> Bool
-portPart rest =
-  if S.isEmpty rest
-    then True
-    else if not (S.startsWith ":" rest)
-      then False
-      else let
-        d = S.drop rest 1
-      in not (S.isEmpty d) and S.byteLength d <= 5 and allBytes digitByte d and M.withDefault 65536 (S.toInt d) <= 65535
+portPart rest
+  | S.isEmpty rest = True
+  | not (S.startsWith ":" rest) = False
+  | otherwise =
+    let
+      d = S.drop rest 1
+    in not (S.isEmpty d) and S.byteLength d <= 5 and allBytes digitByte d and M.withDefault 65536 (S.toInt d) <= 65535
 
 ipv6 : (a : String) -> Bool
 ipv6 a =
@@ -889,10 +891,10 @@ withAuthority
    : (authority : String)
   -> (headers : Vector (String, String))
   -> Vector (String, String)
-withAuthority authority headers =
-  if S.isEmpty authority
-    then headers
-    else V.pushBack (V.filter (\(h : (String, String)) ->
+withAuthority authority headers
+  | S.isEmpty authority = headers
+  | otherwise =
+    V.pushBack (V.filter (\(h : (String, String)) ->
       S.toLower (fst h) != "host") headers) ("Host", authority)
 
 -- A client that sent `Expect: 100-continue`, and has a body to send, waits to
@@ -1057,46 +1059,31 @@ writeRaw s next =
 
 @terminating
 hexText : (n : Int) -> String
-hexText n =
-  if n < 16
-    then S.slice "0123456789abcdef" n (n + 1)
-    else hexText (n / 16) ++ S.slice "0123456789abcdef" (n % 16) (n % 16 + 1)
+hexText n
+  | n < 16 = S.slice "0123456789abcdef" n (n + 1)
+  | otherwise = hexText (n / 16) ++ S.slice "0123456789abcdef" (n % 16) (n % 16 + 1)
 
 -- The phrase a status is said with.
 @pub
 reason : (status : Int) -> String
-reason status =
-  if status == 413
-    then "Content Too Large"
-    else if status == 414
-      then "URI Too Long"
-      else if status == 415
-        then "Unsupported Media Type"
-        else if status == 418
-          then "I'm a teapot"
-          else if status == 421
-            then "Misdirected Request"
-            else if status == 422
-              then "Unprocessable Content"
-              else if status == 426
-                then "Upgrade Required"
-                else if status == 428
-                  then "Precondition Required"
-                  else if status == 429
-                    then "Too Many Requests"
-                    else if status == 431
-                      then "Request Header Fields Too Large"
-                      else if status == 451
-                        then "Unavailable For Legal Reasons"
-                        else if status == 505
-                          then "HTTP Version Not Supported"
-                          else if status == 410
-                            then "Gone"
-                            else if status == 411
-                              then "Length Required"
-                              else if status == 412
-                                then "Precondition Failed"
-                                else if status == 406 then "Not Acceptable" else Http.reason status
+reason status
+  | status == 413 = "Content Too Large"
+  | status == 414 = "URI Too Long"
+  | status == 415 = "Unsupported Media Type"
+  | status == 418 = "I'm a teapot"
+  | status == 421 = "Misdirected Request"
+  | status == 422 = "Unprocessable Content"
+  | status == 426 = "Upgrade Required"
+  | status == 428 = "Precondition Required"
+  | status == 429 = "Too Many Requests"
+  | status == 431 = "Request Header Fields Too Large"
+  | status == 451 = "Unavailable For Legal Reasons"
+  | status == 505 = "HTTP Version Not Supported"
+  | status == 410 = "Gone"
+  | status == 411 = "Length Required"
+  | status == 412 = "Precondition Failed"
+  | status == 406 = "Not Acceptable"
+  | otherwise = Http.reason status
 
 -- A time as an HTTP date: `Sun, 06 Nov 1994 08:49:37 GMT`.
 @pub
@@ -1195,9 +1182,9 @@ linger s = let t = Net.setTimeout s 200 in lingerFor s 1048576 (monotonic () + 1
 
 @terminating
 lingerFor : (s : Stream) -> (left : Int) -> (stopAt : Int) -> () ! Eff
-lingerFor s left stopAt =
-  if left <= 0 or monotonic () > stopAt
-    then ()
-    else case Net.read s 65536 of
+lingerFor s left stopAt
+  | left <= 0 or monotonic () > stopAt = ()
+  | otherwise =
+    case Net.read s 65536 of
       Err why -> ()
       Ok more -> if bytesLength more == 0 then () else lingerFor s (left - bytesLength more) stopAt

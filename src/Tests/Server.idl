@@ -187,10 +187,10 @@ aRequestPastItsDeadlineIsClosed u =
 -- How many bytes `c` gives before it ends, counting no further than `most`.
 @terminating
 countUpTo : (c : Stream) -> (got : Int) -> (most : Int) -> Int ! Eff
-countUpTo c got most =
-  if got >= most
-    then got
-    else case Net.read c 65536 of
+countUpTo c got most
+  | got >= most = got
+  | otherwise =
+    case Net.read c 65536 of
       Err why -> got
       Ok more -> if bytesLength more == 0 then got else countUpTo c (got + bytesLength more) most
 
