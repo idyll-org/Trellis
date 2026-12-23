@@ -57,23 +57,25 @@ serveDir root req =
 -- `p` from where the program was started, if it is relative.
 @pub
 resolved : (p : String) -> String ! {Process | e}
-resolved p =
-  if Path.isAbsolute p
-    then p
-    else case getEnv "PWD" of
+resolved p
+  | Path.isAbsolute p = p
+  | otherwise =
+    case getEnv "PWD" of
       Just here -> Path.join here p
       Nothing -> p
 
 -- The file at `path`, or the `index.html` in it if it is a directory.
 @pub
 serveFile : (path : String) -> Response ! {Fs | e}
-serveFile path = if isDir path then fileAt (Path.join path "index.html") else fileAt path
+serveFile path
+  | isDir path = fileAt (Path.join path "index.html")
+  | otherwise = fileAt path
 
 fileAt : (path : String) -> Response ! {Fs | e}
-fileAt path =
-  if not (isFile path)
-    then notFound ()
-    else case readToString path of
+fileAt path
+  | not (isFile path) = notFound ()
+  | otherwise =
+    case readToString path of
       Ok t -> bytes 200 (contentType path) (stringToBytes t)
       Err why -> notFound ()
 
@@ -85,10 +87,10 @@ notFound u = text 404 "not found\n"
 -- skipped.
 @pub
 safeParts : (rel : String) -> Maybe (Vector String)
-safeParts rel =
-  if S.startsWith "/" rel or not (allBytes safeByte rel)
-    then Nothing
-    else let
+safeParts rel
+  | S.startsWith "/" rel or not (allBytes safeByte rel) = Nothing
+  | otherwise =
+    let
       parts = V.filter (\(p : String) -> not (S.isEmpty p)) (V.fromList (S.split "/" rel))
     in if V.any unsafePart parts then Nothing else Just parts
 
@@ -108,8 +110,9 @@ deviceBase p = S.toLower (trimEnd (V.getOr "" (V.fromList (S.split "." p)) 0))
 
 @terminating
 trimEnd : (s : String) -> String
-trimEnd s =
-  if S.endsWith " " s or S.endsWith "." s then trimEnd (S.take s (S.byteLength s - 1)) else s
+trimEnd s
+  | S.endsWith " " s or S.endsWith "." s = trimEnd (S.take s (S.byteLength s - 1))
+  | otherwise = s
 
 -- The names Windows keeps for devices, whatever their extension.
 devices : Vector String

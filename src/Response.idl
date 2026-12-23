@@ -299,10 +299,11 @@ badHeader h = not (validName (fst h)) or not (validValue (snd h))
 -- a token and a value with no control characters. Otherwise why not.
 @pub
 checkResponse : (r : Response) -> Result String Response
-checkResponse r =
-  if r.status < 200 or r.status > 999
-    then Err ("the status " ++ showInt r.status ++ " is not one a handler may answer: 200 to 999")
-    else case V.find badHeader r.headers of
+checkResponse r
+  | r.status < 200 or r.status > 999 =
+    Err ("the status " ++ showInt r.status ++ " is not one a handler may answer: 200 to 999")
+  | otherwise =
+    case V.find badHeader r.headers of
       Just h ->
         if validName (fst h)
           then Err ("the header `" ++ fst h ++ "` has a control character in its value")

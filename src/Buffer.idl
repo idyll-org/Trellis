@@ -15,10 +15,10 @@ use Std.Bytes (bytesLength, bytesEmpty, bytesGetOr)
 -- `parts`, one after another, in one allocation.
 @pub(pkg)
 joinBytes : (parts : Vector (Array UInt8)) -> Array UInt8
-joinBytes parts =
-  if V.len parts == 1
-    then V.getOr bytesEmpty parts 0
-    else let
+joinBytes parts
+  | V.len parts == 1 = V.getOr bytesEmpty parts 0
+  | otherwise =
+    let
       total = V.foldl (\(n : Int) (p : Array UInt8) -> n + bytesLength p) 0 parts
     in St.freeze (copyParts parts 0 0 (St.newArray total (toUInt8 0)))
 
@@ -30,16 +30,15 @@ copyParts
   -> (at : Int)
   -> (out : StArray UInt8)
   -> StArray UInt8
-copyParts parts k at out =
-  if k >= V.len parts
-    then out
-    else let
+copyParts parts k at out
+  | k >= V.len parts = out
+  | otherwise =
+    let
       p = V.getOr bytesEmpty parts k
     in copyParts parts (k + 1) (at + bytesLength p) (copyInto p 0 at out)
 
 @terminating
 copyInto : (p : Array UInt8) -> (i : Int) -> (at : Int) -> (out : StArray UInt8) -> StArray UInt8
-copyInto p i at out =
-  if i >= bytesLength p
-    then out
-    else copyInto p (i + 1) (at + 1) (St.set out at (bytesGetOr (toUInt8 0) p i))
+copyInto p i at out
+  | i >= bytesLength p = out
+  | otherwise = copyInto p (i + 1) (at + 1) (St.set out at (bytesGetOr (toUInt8 0) p i))

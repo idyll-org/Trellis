@@ -24,10 +24,10 @@ allBytes keep t = allBytesFrom keep t 0
 
 @terminating
 allBytesFrom : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Bool
-allBytesFrom keep t i =
-  if i >= S.byteLength t
-    then True
-    else if keep (stringByteAt t i) then allBytesFrom keep t (i + 1) else False
+allBytesFrom keep t i
+  | i >= S.byteLength t = True
+  | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
+  | otherwise = False
 
 -- Whether `keep` holds of any byte of `t`.
 @pub(pkg)
@@ -98,10 +98,10 @@ decodeInto
   -> (j : Int)
   -> (out : StArray UInt8)
   -> Array UInt8
-decodeInto b plus i j out =
-  if i >= bytesLength b
-    then finish out j
-    else let
+decodeInto b plus i j out
+  | i >= bytesLength b = finish out j
+  | otherwise =
+    let
       step = decodedAt b plus i
     in decodeInto b plus (i + snd step) (j + 1) (St.set out j (toUInt8 (fst step)))
 
@@ -123,10 +123,11 @@ finish out n = let whole = St.freeze out in bytesSlice whole 0 n
 -- What a hexadecimal digit is worth, or -1.
 @pub(pkg)
 hexValue : (n : Int) -> Int
-hexValue n =
-  if n >= 48 and n <= 57
-    then n - 48
-    else if n >= 65 and n <= 70 then n - 55 else if n >= 97 and n <= 102 then n - 87 else 0 - 1
+hexValue n
+  | n >= 48 and n <= 57 = n - 48
+  | n >= 65 and n <= 70 = n - 55
+  | n >= 97 and n <= 102 = n - 87
+  | otherwise = 0 - 1
 
 -- --- encoding ----------------------------------------------------------------
 
@@ -152,10 +153,10 @@ encodeInto
   -> (j : Int)
   -> (out : StArray UInt8)
   -> Array UInt8
-encodeInto keep b i j out =
-  if i >= bytesLength b
-    then finish out j
-    else let
+encodeInto keep b i j out
+  | i >= bytesLength b = finish out j
+  | otherwise =
+    let
       n = byteAt b i
     in if keep n
       then encodeInto keep b (i + 1) (j + 1) (St.set out j (toUInt8 n))
@@ -190,10 +191,10 @@ pairs : (s : String) -> Vector (String, String)
 pairs s = V.concatMap pairOf (V.fromList (S.split "&" s))
 
 pairOf : (part : String) -> Vector (String, String)
-pairOf part =
-  if S.isEmpty part
-    then V.empty
-    else case S.indexOf "=" part of
+pairOf part
+  | S.isEmpty part = V.empty
+  | otherwise =
+    case S.indexOf "=" part of
       Just i -> V.singleton (decodeQuery (S.take part i), decodeQuery (S.drop part (i + 1)))
       Nothing -> V.singleton (decodeQuery part, "")
 

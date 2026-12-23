@@ -60,14 +60,13 @@ Route e = (req : Request) -> (segs : Vector String) -> Outcome ! e
 data Piece = Word String | Capture String | IntCapture String | Rest String
 
 pieceOf : (s : String) -> Piece
-pieceOf s =
-  if S.startsWith ":" s
-    then (if S.endsWith ":int" s and S.byteLength s > 5
+pieceOf s
+  | S.startsWith ":" s =
+    if S.endsWith ":int" s and S.byteLength s > 5
       then Piece.IntCapture (S.slice s 1 (S.byteLength s - 4))
-      else Piece.Capture (S.drop s 1))
-    else if S.startsWith "*" s
-      then Piece.Rest (if s == "*" then "*" else S.drop s 1)
-      else Piece.Word (Url.decodeSegment s)
+      else Piece.Capture (S.drop s 1)
+  | S.startsWith "*" s = Piece.Rest (if s == "*" then "*" else S.drop s 1)
+  | otherwise = Piece.Word (Url.decodeSegment s)
 
 piecesOf : (pattern : String) -> Vector Piece
 piecesOf pattern = V.map pieceOf (Url.segments pattern)
@@ -86,10 +85,10 @@ fit
   -> (got : Vector Got)
   -> (prefix : Bool)
   -> Maybe (Vector Got, Vector String)
-fit pieces segs i j got prefix =
-  if i >= V.len pieces
-    then (if j >= V.len segs or prefix then Just (got, V.drop segs j) else Nothing)
-    else case V.getOr (Piece.Word "") pieces i of
+fit pieces segs i j got prefix
+  | i >= V.len pieces = if j >= V.len segs or prefix then Just (got, V.drop segs j) else Nothing
+  | otherwise =
+    case V.getOr (Piece.Word "") pieces i of
       Piece.Rest name ->
         let
           rest = V.drop segs j
@@ -274,4 +273,6 @@ allowHeader : (ms : Vector String) -> String
 allowHeader ms = S.join ", " (L.foldl addOnce Nil (sortBy S.compare (V.toList ms)))
 
 addOnce : (acc : List String) -> (m : String) -> List String
-addOnce acc m = if L.any (\(x : String) -> x == m) acc then acc else L.append acc (m :: Nil)
+addOnce acc m
+  | L.any (\(x : String) -> x == m) acc = acc
+  | otherwise = L.append acc (m :: Nil)
