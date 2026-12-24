@@ -202,7 +202,7 @@ cookieOf part =
     p = S.trim part
   in case S.indexOf "=" p of
     Just i ->
-      V.singleton (S.trim (S.take p i), Url.decodeSegment (unquote (S.trim (S.drop p (i + 1)))))
+      V.singleton (S.trim (S.take p i), S.drop p (i + 1) |> S.trim |> unquote |> Url.decodeSegment)
     Nothing -> V.empty
 
 -- A cookie's value may be written in double quotes.

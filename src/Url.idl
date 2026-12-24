@@ -175,7 +175,7 @@ hexDigit n = toUInt8 (stringByteAt "0123456789ABCDEF" n)
 -- string or a form body says, decoded, in order, repeats and all.
 @pub
 pairs : String -> Vector (String, String)
-pairs s = V.concatMap pairOf (V.fromList (S.split "&" s))
+pairs s = s |> S.split "&" |> V.fromList |> V.concatMap pairOf
 
 pairOf : String -> Vector (String, String)
 pairOf part

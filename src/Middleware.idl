@@ -153,7 +153,7 @@ pad3 n
 -- forge a line of the log.
 @pub
 clean : String -> String
-clean s = bytesToString (A.map cleanByte (stringToBytes s))
+clean s = s |> stringToBytes |> A.map cleanByte |> bytesToString
 
 cleanByte : UInt8 -> UInt8
 cleanByte b = let n = toInt b in if n < 32 or n == 127 then toUInt8 63 else b

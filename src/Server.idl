@@ -277,7 +277,7 @@ asHttp h r =
       in if method == "HEAD"
         then Http.Response.Response
           (responseStatus resp)
-          (V.pushBack own ("Content-Length", showInt (bytesLength (snd gathered))))
+          (V.pushBack own ("Content-Length", gathered |> snd |> bytesLength |> showInt))
           bytesEmpty
         else Http.Response.Response (responseStatus resp) own (snd gathered)
 
@@ -765,7 +765,7 @@ readRequestFrom cfg s peer have =
     Err f -> Err f
     Ok (head, rest) ->
       let
-        all = V.fromList (S.split "\r\n" (bytesToString head))
+        all = head |> bytesToString |> S.split "\r\n" |> V.fromList
         lines = if V.getOr "x" all 0 == "" then V.drop all 1 else all
         words = V.fromList (S.split " " (V.getOr "" lines 0))
       in if V.len words != 3
@@ -811,7 +811,7 @@ withHeaders cfg s peer method version (authority, path, query) sent rest
           Err f -> Err f
           Ok (body, after) ->
             let
-              connection = S.toLower (S.join "," (V.toList (allOf "Connection" headers)))
+              connection = headers |> allOf "Connection" |> V.toList |> S.join "," |> S.toLower
               keep =
                 if old
                   then S.contains "keep-alive" connection
@@ -879,8 +879,10 @@ safe r =
 
 headLines : Vector (String, String) -> String
 headLines headers =
-  S.concatAll (V.toList (V.map (\(h : (String, String)) ->
-    fst h ++ ": " ++ snd h ++ "\r\n") headers))
+  headers
+    |> V.map (\(h : (String, String)) -> fst h ++ ": " ++ snd h ++ "\r\n")
+    |> V.toList
+    |> S.concatAll
 
 -- `r`, answering `method` from a client of HTTP/1.0 if `old`, to `s`.
 -- Whether the connection can be kept after.
@@ -897,7 +899,7 @@ writeResponse s method old r keep =
         else V.singleton ("Date", httpDate (now ()))
     own =
       V.append (V.filter (\(h : (String, String)) ->
-        not (framing (fst h))) (responseHeaders resp)) dated
+        h |> fst |> framing |> not) (responseHeaders resp)) dated
     start = "HTTP/1.1 " ++ showInt st ++ " " ++ reason st ++ "\r\n"
   in case responseBody resp of
     Body.Fixed b ->
@@ -1010,7 +1012,7 @@ httpDate ms =
   let
     iso = Time.formatTimestamp ms
     dash = M.withDefault 4 (S.indexOfFrom "-" iso 1)
-    year = showInt (M.withDefault 0 (S.toInt (S.take iso dash)))
+    year = S.take iso dash |> S.toInt |> M.withDefault 0 |> showInt
     month = M.withDefault 1 (S.toInt (S.slice iso (dash + 1) (dash + 3)))
     day = S.slice iso (dash + 4) (dash + 6)
     clock = S.slice iso (dash + 7) (dash + 15)

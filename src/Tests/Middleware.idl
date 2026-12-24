@@ -62,7 +62,7 @@ aBodyOverTheLimitIs413 u =
     h = limitBody 10 taken
     a =
       assertEq (responseStatus (h (withBody "0123456789" (request "POST" "/")))) 200 "at the limit"
-  in assertEq (responseStatus (h (withBody "0123456789a" (request "POST" "/")))) 413 "over it"
+  in assertEq (request "POST" "/" |> withBody "0123456789a" |> h |> responseStatus) 413 "over it"
 
 created : Request -> Response ! {Log, Time | e}
 created r = text 201 ""
@@ -88,7 +88,7 @@ timingSaysHowLong : () -> () ! Eff
 timingSaysHowLong u =
   let
     h = timing empty
-    t = M.withDefault "" (responseHeader "Server-Timing" (h (request "GET" "/")))
+    t = request "GET" "/" |> h |> responseHeader "Server-Timing" |> M.withDefault ""
   in assert (S.startsWith "app;dur=" t and S.contains "." t) t
 
 mine : Request -> Response
