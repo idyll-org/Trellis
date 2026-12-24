@@ -110,9 +110,7 @@ decodedAt : (b : Array UInt8) -> (plus : Bool) -> (i : Int) -> (Int, Int)
 decodedAt b plus i =
   let
     c = byteAt b i
-  in let
     hi = if c == 37 and i + 2 < bytesLength b then hexValue (byteAt b (i + 1)) else 0 - 1
-  in let
     lo = if hi >= 0 then hexValue (byteAt b (i + 2)) else 0 - 1
   in if lo >= 0 then (hi * 16 + lo, 3) else (if plus and c == 43 then 32 else c, 1)
 
@@ -167,7 +165,8 @@ escaped : (out : StArray UInt8) -> (j : Int) -> (n : Int) -> StArray UInt8
 escaped out j n =
   let
     o1 = St.set out j (toUInt8 37)
-  in let o2 = St.set o1 (j + 1) (hexDigit (n / 16)) in St.set o2 (j + 2) (hexDigit (n % 16))
+    o2 = St.set o1 (j + 1) (hexDigit (n / 16))
+  in St.set o2 (j + 2) (hexDigit (n % 16))
 
 unreserved : (n : Int) -> Bool
 unreserved n =
