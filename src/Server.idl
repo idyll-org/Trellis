@@ -264,15 +264,14 @@ watch cfg t tk events answering began =
     Event.Answered -> watch cfg t tk events "" began
     Event.Ended True -> ()
     Event.Ended False -> unanswered answering
-    Event.Tick ->
-      if cfg.deadline > 0 and began > 0 and monotonic () - began > cfg.deadline * 1000000
-        then let
+    Event.Tick
+      | cfg.deadline > 0 and began > 0 and monotonic () - began > cfg.deadline * 1000000 ->
+        let
           u = Log.debug "a request took longer than its deadline, and its connection was closed"
           v = Thread.cancel t
         in unanswered answering
-        else if not (Watch.alive tk)
-          then unanswered answering
-          else watch cfg t tk events answering began
+      | not (Watch.alive tk) -> unanswered answering
+      | otherwise -> watch cfg t tk events answering began
 
 unanswered : (answering : String) -> () ! Runtime
 unanswered answering
@@ -508,19 +507,19 @@ chunks cfg s buf at parts total =
     Ok (sizeLine, buf1, at1) ->
       case chunkSize sizeLine of
         Nothing -> refuse 400 "a chunk's size line is not a size and extensions"
-        Just size ->
-          if total + size > cfg.maxBody
-            then refuse 413 "the body is too large"
-            else if size == 0
-              then (case trailer cfg s buf1 at1 0 of
-                Err f -> Err f
-                Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2)))
-              else case takeBytes s buf1 at1 (size + 2) of
-                Err f -> Err f
-                Ok (chunk, buf2, at2) ->
-                  if byteAt chunk size != 13 or byteAt chunk (size + 1) != 10
-                    then refuse 400 "a chunk is not followed by a line end"
-                    else chunks cfg s buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (total + size)
+        Just size
+          | total + size > cfg.maxBody -> refuse 413 "the body is too large"
+          | size == 0 ->
+            case trailer cfg s buf1 at1 0 of
+              Err f -> Err f
+              Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
+          | otherwise ->
+            case takeBytes s buf1 at1 (size + 2) of
+              Err f -> Err f
+              Ok (chunk, buf2, at2) ->
+                if byteAt chunk size != 13 or byteAt chunk (size + 1) != 10
+                  then refuse 400 "a chunk is not followed by a line end"
+                  else chunks cfg s buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (total + size)
 
 -- The trailer's fields, each a header line as a head's are, to the blank
 -- line that ends them, and where the reader is then. They are checked, and
@@ -536,14 +535,13 @@ trailer
 trailer cfg s buf at seen =
   case line s buf at at 4096 of
     Err f -> Err f
-    Ok (l, buf1, at1) ->
-      if bytesLength l == 0
-        then Ok (buf1, at1)
-        else if seen + bytesLength l > cfg.maxHead
-          then refuse 431 "the trailer is too large"
-          else case headerOf (bytesToString l) of
-            Err f -> Err f
-            Ok h -> trailer cfg s buf1 at1 (seen + bytesLength l)
+    Ok (l, buf1, at1)
+      | bytesLength l == 0 -> Ok (buf1, at1)
+      | seen + bytesLength l > cfg.maxHead -> refuse 431 "the trailer is too large"
+      | otherwise ->
+        case headerOf (bytesToString l) of
+          Err f -> Err f
+          Ok h -> trailer cfg s buf1 at1 (seen + bytesLength l)
 
 -- A chunk's size line, RFC 9112's `chunk-size *( BWS ";" BWS ext-name [ BWS
 -- "=" BWS ext-val ] )`: its size, of at most fifteen hexadecimal digits, or
@@ -694,14 +692,14 @@ framingOf cfg old headers =
           else refuse 501 "a Transfer-Encoding other than chunked")
     else case V.get lengths 0 of
       Nothing -> Ok Framing.NoBody
-      Just first ->
-        if V.any (\(l : String) -> l != first) lengths
-          then refuse 400 "two different Content-Lengths"
-          else if S.isEmpty first or S.byteLength first > 18 or not (allBytes digitByte first)
-            then refuse 400 "the Content-Length is not a number"
-            else let
-              n = M.withDefault 0 (S.toInt first)
-            in if n > cfg.maxBody then refuse 413 "the body is too large" else Ok (Framing.Length n)
+      Just first
+        | V.any (\(l : String) -> l != first) lengths -> refuse 400 "two different Content-Lengths"
+        | S.isEmpty first or S.byteLength first > 18 or not (allBytes digitByte first) ->
+          refuse 400 "the Content-Length is not a number"
+        | otherwise ->
+          let
+            n = M.withDefault 0 (S.toInt first)
+          in if n > cfg.maxBody then refuse 413 "the body is too large" else Ok (Framing.Length n)
 
 -- A request target's authority (empty but for a whole URL), path and query:
 -- of a path, `/a?b`, or of a whole URL, `http://host/a?b`. `Nothing` for
