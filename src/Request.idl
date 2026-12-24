@@ -261,18 +261,18 @@ jsonDepth = 512
 -- `[` costs a scan, and is refused.
 @pub
 jsonBodyWithin : (most : Int) -> (r : Request) -> Result String Json
-jsonBodyWithin most r =
-  let
+jsonBodyWithin most r
+  | t != "application/json" and not (S.endsWith "+json" t) =
+    Err ("expected JSON (Content-Type: application/json), not `" ++ shown t ++ "`")
+  | bytesLength r.body == 0 = Err "expected JSON, but the body is empty"
+  | nesting r.body 0 0 0 False most > most =
+    Err ("the JSON is nested more than " ++ showInt most ++ " deep")
+  | otherwise =
+    case J.parse (bodyText r) of
+      Ok v -> Ok v
+      Err why -> Err ("the body is not JSON: " ++ why)
+  where
     t = contentType r
-  in if t != "application/json" and not (S.endsWith "+json" t)
-    then Err ("expected JSON (Content-Type: application/json), not `" ++ shown t ++ "`")
-    else if bytesLength r.body == 0
-      then Err "expected JSON, but the body is empty"
-      else if nesting r.body 0 0 0 False most > most
-        then Err ("the JSON is nested more than " ++ showInt most ++ " deep")
-        else case J.parse (bodyText r) of
-          Ok v -> Ok v
-          Err why -> Err ("the body is not JSON: " ++ why)
 
 -- The deepest `b` nests arrays and objects, outside strings, from `i`, or
 -- something over `most` as soon as it is known to be.

@@ -549,15 +549,13 @@ trailer cfg s buf at seen =
 -- character, an extension that is not a token or a quoted string.
 @pub(pkg)
 chunkSize : (b : Array UInt8) -> Maybe Int
-chunkSize b =
-  let
+chunkSize b
+  | n == 0 or n > 15 = Nothing
+  | not (extensionsFrom b n) = Nothing
+  | otherwise =
+    Just (V.foldl (\(acc : Int) (i : Int) -> acc * 16 + hexValue (byteAt b i)) 0 (V.range 0 n))
+  where
     n = hexRun b 0
-  in if n == 0 or n > 15
-    then Nothing
-    else if not (extensionsFrom b n)
-      then Nothing
-      else Just (V.foldl (\(acc : Int) (i : Int) ->
-        acc * 16 + hexValue (byteAt b i)) 0 (V.range 0 n))
 
 @terminating
 hexRun : (b : Array UInt8) -> (i : Int) -> Int
@@ -718,24 +716,22 @@ targetOf t =
         Nothing -> Just (fst ap, p, "")
 
 partsOf : (t : String) -> Maybe (String, String)
-partsOf t =
-  let
+partsOf t
+  | S.contains "#" t = Nothing
+  | S.startsWith "/" t = Just ("", t)
+  | S.startsWith "http://" low or S.startsWith "https://" low =
+    let
+      rest = S.drop t (M.withDefault 0 (S.indexOf "://" t) + 3)
+      cut = min (cutAt "/" rest) (cutAt "?" rest)
+      authority = S.take rest cut
+    in if cut == 0 or S.contains "@" authority
+      then Nothing
+      else let
+        after = S.drop rest cut
+      in Just (authority, if S.startsWith "/" after then after else "/" ++ after)
+  | otherwise = Nothing
+  where
     low = S.toLower t
-  in if S.contains "#" t
-    then Nothing
-    else if S.startsWith "/" t
-      then Just ("", t)
-      else if S.startsWith "http://" low or S.startsWith "https://" low
-        then let
-          rest = S.drop t (M.withDefault 0 (S.indexOf "://" t) + 3)
-          cut = min (cutAt "/" rest) (cutAt "?" rest)
-          authority = S.take rest cut
-        in if cut == 0 or S.contains "@" authority
-          then Nothing
-          else let
-            after = S.drop rest cut
-          in Just (authority, if S.startsWith "/" after then after else "/" ++ after)
-        else Nothing
 
 cutAt : (mark : String) -> (rest : String) -> Int
 cutAt mark rest =
@@ -837,37 +833,35 @@ withHeaders
   -> (sent : Vector (String, String))
   -> (rest : Array UInt8)
   -> Result Failure Read ! {Net | e}
-withHeaders cfg s peer method version (authority, path, query) sent rest =
-  let
+withHeaders cfg s peer method version (authority, path, query) sent rest
+  | V.len hosts > 1 = refuse 400 "a request has at most one Host"
+  | not old and V.len hosts != 1 = refuse 400 "an HTTP/1.1 request has one Host"
+  | not (V.all validHost hosts) or not (validHost authority) = refuse 400 "the Host is not a host"
+  | otherwise =
+    case framingOf cfg old headers of
+      Err f -> Err f
+      Ok framing ->
+        let
+          u = if old then Ok () else continueIfAsked s headers framing
+        in case bodyOf cfg s framing rest of
+          Err f -> Err f
+          Ok (body, after) ->
+            let
+              connection = S.toLower (S.join "," (V.toList (allOf "Connection" headers)))
+              keep =
+                if old
+                  then S.contains "keep-alive" connection
+                  else not (S.contains "close" connection)
+            in Ok (Read {
+              readRequest = requestOf method path query headers body peer,
+              readAfter = after,
+              readKeep = keep,
+              readOld = old
+            })
+  where
     old = version == "HTTP/1.0"
     hosts = allOf "Host" sent
     headers = withAuthority authority sent
-  in if V.len hosts > 1
-    then refuse 400 "a request has at most one Host"
-    else if not old and V.len hosts != 1
-      then refuse 400 "an HTTP/1.1 request has one Host"
-      else if not (V.all validHost hosts) or not (validHost authority)
-        then refuse 400 "the Host is not a host"
-        else case framingOf cfg old headers of
-          Err f -> Err f
-          Ok framing ->
-            let
-              u = if old then Ok () else continueIfAsked s headers framing
-            in case bodyOf cfg s framing rest of
-              Err f -> Err f
-              Ok (body, after) ->
-                let
-                  connection = S.toLower (S.join "," (V.toList (allOf "Connection" headers)))
-                  keep =
-                    if old
-                      then S.contains "keep-alive" connection
-                      else not (S.contains "close" connection)
-                in Ok (Read {
-                  readRequest = requestOf method path query headers body peer,
-                  readAfter = after,
-                  readKeep = keep,
-                  readOld = old
-                })
 
 -- `headers` with their `Host` as `authority` says, where the target was a
 -- whole URL: RFC 9112 has the target's authority win.
