@@ -13,7 +13,7 @@ use Trellis.Response.*
 use Trellis.Middleware.*
 use Trellis.Tests.Support (vec)
 
-secret : (r : Request) -> Response ! {Exn String | e}
+secret : Request -> Response ! {Exn String | e}
 secret r = throw "the password is hunter2"
 
 @test
@@ -28,7 +28,7 @@ whatIsThrownIsA500ThatSaysNothingOfIt u =
   in assert (L.any (\(l : (Log.Level, String)) ->
     S.contains "hunter2" (snd l)) (snd got)) "but logged"
 
-fine : (r : Request) -> Response ! {Exn String | e}
+fine : Request -> Response ! {Exn String | e}
 fine r = text 200 "fine"
 
 @test
@@ -38,7 +38,7 @@ aHandlerThatDoesNotThrowIsAnsweredAsItWas u =
     h = recover fine
   in assertEq (responseText (Log.silenced (\(v : ()) -> h (request "GET" "/")))) "fine" "fine"
 
-divide : (r : Request) -> Response
+divide : Request -> Response
 divide r = let n = M.withDefault 0 (paramInt "n" r) in text 200 (showInt (100 / n))
 
 @test
@@ -52,7 +52,7 @@ aFailureNoHandlerCatchesIsA500WhenIsolated u =
       assertEq (responseStatus bad, responseText bad) (500, "internal server error\n") "divided by zero"
   in assertEq (responseStatus good, responseText good) (200, "25") "answered"
 
-taken : (r : Request) -> Response
+taken : Request -> Response
 taken r = text 200 "taken"
 
 @test
@@ -64,7 +64,7 @@ aBodyOverTheLimitIs413 u =
       assertEq (responseStatus (h (withBody "0123456789" (request "POST" "/")))) 200 "at the limit"
   in assertEq (responseStatus (h (withBody "0123456789a" (request "POST" "/")))) 413 "over it"
 
-created : (r : Request) -> Response ! {Log, Time | e}
+created : Request -> Response ! {Log, Time | e}
 created r = text 201 ""
 
 @test
@@ -80,7 +80,7 @@ aRequestIsLoggedWithoutItsQueryOrItsLineBreaks u =
     a = assert (S.startsWith "GET /a??forged 201 " line) line
   in refuteThat (S.contains "s3cret" line) "no query"
 
-empty : (r : Request) -> Response ! {Time | e}
+empty : Request -> Response ! {Time | e}
 empty r = text 200 ""
 
 @test
@@ -91,7 +91,7 @@ timingSaysHowLong u =
     t = M.withDefault "" (responseHeader "Server-Timing" (h (request "GET" "/")))
   in assert (S.startsWith "app;dur=" t and S.contains "." t) t
 
-mine : (r : Request) -> Response
+mine : Request -> Response
 mine r = withHeader "Content-Security-Policy" "mine" (text 200 "")
 
 @test
@@ -106,13 +106,13 @@ securityHeadersAreAddedUnlessAlreadySaid u =
   in assertEq (V.map snd (V.filter (\(x : (String, String)) ->
     fst x == "Content-Security-Policy") (responseHeaders resp))) (V.singleton "mine") "the handler's own policy, once"
 
-app : (r : Request) -> Response
+app : Request -> Response
 app r = text 200 "data"
 
-fromOrigin : (origin : String) -> (r : Request) -> Request
+fromOrigin : String -> Request -> Request
 fromOrigin origin r = withRequestHeader "Origin" origin r
 
-preflight : (origin : String) -> Request
+preflight : String -> Request
 preflight origin =
   withRequestHeader "Access-Control-Request-Method" "PUT" (fromOrigin origin (request "OPTIONS" "/data"))
 

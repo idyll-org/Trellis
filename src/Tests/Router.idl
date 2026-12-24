@@ -12,38 +12,38 @@ use Trellis.Response.*
 use Trellis.Router.*
 use Trellis.Halt (Halt, need, stop)
 
-vec : {a : Type} -> (xs : List a) -> Vector a
+vec : {a : Type} -> List a -> Vector a
 vec xs = V.fromList xs
 
-echo : (label : String) -> (r : Request) -> Response
+echo : String -> Request -> Response
 echo label r = text 200 (label ++ " " ++ requestMethod r ++ " " ++ showCaptures (captures r))
 
 -- The captures as debug text: `[("id", "42")]`.
-showCaptures : (cs : Vector (String, String)) -> String
+showCaptures : Vector (String, String) -> String
 showCaptures cs =
   "[" ++ joinWith ", " (V.toList (V.map (\(c : (String, String)) ->
     "(\"" ++ fst c ++ "\", \"" ++ snd c ++ "\")") cs)) ++ "]"
 
-joinWith : (sep : String) -> (xs : List String) -> String
+joinWith : String -> List String -> String
 joinWith sep xs =
   case xs of
     Nil -> ""
     x :: Nil -> x
     x :: rest -> x ++ sep ++ joinWith sep rest
 
-made : (r : Request) -> Response
+made : Request -> Response
 made r = text 201 "made"
 
-twelve : (r : Request) -> Response
+twelve : Request -> Response
 twelve r = text 200 "twelve bytes"
 
-needN : (r : Request) -> Response ! {Halt Response | e}
+needN : Request -> Response ! {Halt Response | e}
 needN r = text 200 (need (text 400 "say n\n") (queryParam "n" r))
 
-stopped : (r : Request) -> Response ! {Halt Response | e}
+stopped : Request -> Response ! {Halt Response | e}
 stopped r = let u = (stop (text 418 "short\n") : ()) in text 200 "long\n"
 
-app : (r : Request) -> Response
+app : Request -> Response
 app r =
   router (vec #[
     get "/" (echo "home"),
@@ -61,7 +61,7 @@ app r =
     get "/stop" stopped
   ]) r
 
-answer : (method : String) -> (target : String) -> (Int, String)
+answer : String -> String -> (Int, String)
 answer method target = let r = app (request method target) in (responseStatus r, responseText r)
 
 @test
@@ -118,7 +118,7 @@ aGroupPrefixesItsRoutesAndCaptures u =
       assertEq (answer "DELETE" "/api/v2/items/x%20y") (200, "drop DELETE [(\"version\", \"v2\"), (\"name\", \"x y\")]") "both"
   in assertEq (fst (answer "GET" "/api/v2")) 404 "the prefix alone"
 
-custom404 : (r : Request) -> Response
+custom404 : Request -> Response
 custom404 r = text 404 "custom\n"
 
 @test
@@ -158,10 +158,10 @@ aHandlerCanStopEarly u =
     b = assertEq (answer "GET" "/need?n=5") (200, "5") "there"
   in assertEq (answer "GET" "/stop") (418, "short\n") "stopped"
 
-first : (r : Request) -> Response
+first : Request -> Response
 first r = text 200 "first"
 
-second : (r : Request) -> Response ! {Exn String | e}
+second : Request -> Response ! {Exn String | e}
 second r = throw "the second ran"
 
 @test
@@ -172,13 +172,13 @@ aRouteAfterTheOneThatAnswersIsNotRun u =
   in assertEq (M.map responseText (resultMaybe (toResult (\(v : ()) ->
     routes (request "GET" "/x"))))) (Just "first") "first"
 
-resultMaybe : {e a : Type} -> (r : Result e a) -> Maybe a
+resultMaybe : {e a : Type} -> Result e a -> Maybe a
 resultMaybe r =
   case r of
     Ok x -> Just x
     Err e -> Nothing
 
-shownInt : (q : Request) -> Response
+shownInt : Request -> Response
 shownInt q =
   text 200 (case paramInt "id" q of
     Just n -> "Just(" ++ showInt n ++ ")"

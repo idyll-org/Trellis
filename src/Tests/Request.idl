@@ -77,19 +77,19 @@ aCaptureCanBeReadAsANumber u =
     b = assertEq (paramInt "id" r) (Just 42) "a number"
   in assertEq (paramInt "name" r) Nothing "not a number"
 
-isErr : {a b : Type} -> (r : Result a b) -> Bool
+isErr : {a b : Type} -> Result a b -> Bool
 isErr r =
   case r of
     Err e -> True
     Ok x -> False
 
-isOk : {a b : Type} -> (r : Result a b) -> Bool
+isOk : {a b : Type} -> Result a b -> Bool
 isOk r =
   case r of
     Ok x -> True
     Err e -> False
 
-errStarts : {b : Type} -> (prefix : String) -> (r : Result String b) -> Bool
+errStarts : {b : Type} -> String -> Result String b -> Bool
 errStarts prefix r =
   case r of
     Err why -> S.startsWith prefix why
@@ -120,7 +120,7 @@ aCaptureNumberThatWouldOverflowIsNone u =
     Nothing
   ] "none"
 
-jsonOf : (body : String) -> Request
+jsonOf : String -> Request
 jsonOf body =
   withBody body (withRequestHeader "Content-Type" "application/json" (request "POST" "/"))
 

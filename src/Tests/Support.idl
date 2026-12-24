@@ -7,12 +7,12 @@ use Std.Collections.Vector (Vector)
 -- `Std.String.repeat` takes time that grows as the square of what it makes.
 @pub
 @terminating
-repeat : (s : String) -> (n : Int) -> String
+repeat : String -> Int -> String
 repeat s n
   | n <= 0 = ""
   | otherwise = let h = repeat s (n / 2) in if n % 2 == 0 then h ++ h else h ++ h ++ s
 
 -- A list as a vector.
 @pub
-vec : {a : Type} -> (xs : List a) -> Vector a
+vec : {a : Type} -> List a -> Vector a
 vec xs = V.fromList xs

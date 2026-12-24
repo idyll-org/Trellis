@@ -20,12 +20,12 @@ token u =
     Ok l -> Just (idOf l)
     Err why -> Nothing
 
-idOf : (l : Listener) -> Int
+idOf : Listener -> Int
 idOf (Listener.Listener n) = n
 
 -- Whether the thread that opened `t` still runs: `True` for no token.
 @pub(pkg)
-alive : (t : Maybe Int) -> Bool ! {Net | e}
+alive : Maybe Int -> Bool ! {Net | e}
 alive t =
   case t of
     Nothing -> True
@@ -36,7 +36,7 @@ alive t =
 
 -- Close a token: its thread is done with being watched.
 @pub(pkg)
-release : (t : Maybe Int) -> () ! {Net | e}
+release : Maybe Int -> () ! {Net | e}
 release t =
   case t of
     Nothing -> ()

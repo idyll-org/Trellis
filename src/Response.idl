@@ -30,39 +30,39 @@ use Trellis.Url (allBytes, isToken)
 -- A body: bytes, or a function the server calls for each next chunk, until it
 -- answers `Nothing`. A streamed body is sent `Transfer-Encoding: chunked`.
 @pub
-data Body = Fixed (Array UInt8) | Chunked ((u : ()) -> Maybe (Array UInt8) ! Eff)
+data Body = Fixed (Array UInt8) | Chunked (() -> Maybe (Array UInt8) ! Eff)
 
 @pub
 record Response = { status : Int, headers : Vector (String, String), body : Body }
 
 -- A response's status.
 @pub
-responseStatus : (r : Response) -> Int
+responseStatus : Response -> Int
 responseStatus r = r.status
 
 -- A response's headers, in the order they are to be sent.
 @pub
-responseHeaders : (r : Response) -> Vector (String, String)
+responseHeaders : Response -> Vector (String, String)
 responseHeaders r = r.headers
 
 -- A response's body.
 @pub
-responseBody : (r : Response) -> Body
+responseBody : Response -> Body
 responseBody r = r.body
 
 -- `r` with its headers `hs`, in place of those it had.
 @pub
-withHeaders : (hs : Vector (String, String)) -> (r : Response) -> Response
+withHeaders : Vector (String, String) -> Response -> Response
 withHeaders hs r = { r | headers = hs }
 
 -- `body`, said to be `contentType`.
 @pub
-respond : (status : Int) -> (contentType : String) -> (body : String) -> Response
+respond : Int -> String -> String -> Response
 respond status contentType body = bytes status contentType (stringToBytes body)
 
 -- `body` as bytes, said to be `contentType`.
 @pub
-bytes : (status : Int) -> (contentType : String) -> (body : Array UInt8) -> Response
+bytes : Int -> String -> Array UInt8 -> Response
 bytes status contentType body =
   Response {
     status = status,
@@ -71,42 +71,38 @@ bytes status contentType body =
   }
 
 @pub
-text : (status : Int) -> (body : String) -> Response
+text : Int -> String -> Response
 text status body = respond status "text/plain; charset=utf-8" body
 
 @pub
-html : (status : Int) -> (body : String) -> Response
+html : Int -> String -> Response
 html status body = respond status "text/html; charset=utf-8" body
 
 -- A JSON value, rendered by `Std.Json`.
 @pub
-json : (status : Int) -> (body : Json) -> Response
+json : Int -> Json -> Response
 json status body = respond status "application/json" (J.render body)
 
 -- A status and nothing else: `status 204`.
 @pub
-status : (code : Int) -> Response
+status : Int -> Response
 status code = Response { status = code, headers = V.empty, body = Body.Fixed bytesEmpty }
 
 -- `302 Found`, to `location`.
 @pub
-redirect : (location : String) -> Response
+redirect : String -> Response
 redirect location = redirectWith 302 location
 
 -- A redirect of the status given -- 301, 302, 303, 307 or 308 -- to
 -- `location`. A location with a CR or an LF in it is refused when sent.
 @pub
-redirectWith : (code : Int) -> (location : String) -> Response
+redirectWith : Int -> String -> Response
 redirectWith code location = withHeader "Location" location (status code)
 
 -- Chunks, each made by `next` as the last one has been sent, until it
 -- answers `Nothing`.
 @pub
-stream
-   : (status : Int)
-  -> (contentType : String)
-  -> (next : (u : ()) -> Maybe (Array UInt8) ! Eff)
-  -> Response
+stream : Int -> String -> (() -> Maybe (Array UInt8) ! Eff) -> Response
 stream status contentType next =
   Response {
     status = status,
@@ -116,28 +112,28 @@ stream status contentType next =
 
 -- An error as JSON, `{"error": "..."}`: what the request helpers answer with.
 @pub
-jsonError : (status : Int) -> (message : String) -> Response
+jsonError : Int -> String -> Response
 jsonError status message = json status (J.jObject (V.singleton ("error", J.jString message)))
 
 -- --- changing one ------------------------------------------------------------
 
 @pub
-withStatus : (code : Int) -> (r : Response) -> Response
+withStatus : Int -> Response -> Response
 withStatus code r = { r | status = code }
 
 -- `r` with one more header, after those it has.
 @pub
-withHeader : (name : String) -> (value : String) -> (r : Response) -> Response
+withHeader : String -> String -> Response -> Response
 withHeader name value r = { r | headers = V.pushBack r.headers (name, value) }
 
 -- `r` with `name` said once, as `value`, in place of any it had.
 @pub
-setHeader : (name : String) -> (value : String) -> (r : Response) -> Response
+setHeader : String -> String -> Response -> Response
 setHeader name value r = withHeader name value (withoutHeader name r)
 
 -- `r` without any header called `name`, whatever its case.
 @pub
-withoutHeader : (name : String) -> (r : Response) -> Response
+withoutHeader : String -> Response -> Response
 withoutHeader name r =
   let
     want = S.toLower name
@@ -145,7 +141,7 @@ withoutHeader name r =
 
 -- The first header of `r` called `name`, whatever its case.
 @pub
-responseHeader : (name : String) -> (r : Response) -> Maybe String
+responseHeader : String -> Response -> Maybe String
 responseHeader name r =
   let
     want = S.toLower name
@@ -154,7 +150,7 @@ responseHeader name r =
 -- A fixed body's bytes; a streamed one's are not known until it is sent, and
 -- are empty here.
 @pub
-responseBytes : (r : Response) -> Array UInt8
+responseBytes : Response -> Array UInt8
 responseBytes r =
   case r.body of
     Body.Fixed b -> b
@@ -162,7 +158,7 @@ responseBytes r =
 
 -- A fixed body as text.
 @pub
-responseText : (r : Response) -> String
+responseText : Response -> String
 responseText r = bytesToString (responseBytes r)
 
 -- --- cookies -----------------------------------------------------------------
@@ -192,7 +188,7 @@ record Cookie = {
 }
 
 @pub
-newCookie : (name : String) -> (value : String) -> Cookie
+newCookie : String -> String -> Cookie
 newCookie name value =
   Cookie {
     cookieName = name,
@@ -207,31 +203,31 @@ newCookie name value =
 
 -- A cookie that tells the browser to forget `name` now.
 @pub
-expireCookie : (name : String) -> Cookie
+expireCookie : String -> Cookie
 expireCookie name = withMaxAge (Just 0) (newCookie name "")
 
 @pub
-withPath : (p : Maybe String) -> (c : Cookie) -> Cookie
+withPath : Maybe String -> Cookie -> Cookie
 withPath p c = { c | cookiePath = p }
 
 @pub
-withDomain : (d : Maybe String) -> (c : Cookie) -> Cookie
+withDomain : Maybe String -> Cookie -> Cookie
 withDomain d c = { c | cookieDomain = d }
 
 @pub
-withMaxAge : (n : Maybe Int) -> (c : Cookie) -> Cookie
+withMaxAge : Maybe Int -> Cookie -> Cookie
 withMaxAge n c = { c | cookieMaxAge = n }
 
 @pub
-withSecure : (b : Bool) -> (c : Cookie) -> Cookie
+withSecure : Bool -> Cookie -> Cookie
 withSecure b c = { c | secure = b }
 
 @pub
-withHttpOnly : (b : Bool) -> (c : Cookie) -> Cookie
+withHttpOnly : Bool -> Cookie -> Cookie
 withHttpOnly b c = { c | httpOnly = b }
 
 @pub
-withSameSite : (s : SameSite) -> (c : Cookie) -> Cookie
+withSameSite : SameSite -> Cookie -> Cookie
 withSameSite s c = { c | sameSite = s }
 
 -- The `Set-Cookie` value for `c`. The name and the value are percent-encoded
@@ -240,7 +236,7 @@ withSameSite s c = { c | sameSite = s }
 -- cookie with the attributes it was given: a `;` cannot add an attribute, nor
 -- a CR or an LF a header. `Trellis.Request.cookie` decodes what comes back.
 @pub
-cookieHeader : (c : Cookie) -> String
+cookieHeader : Cookie -> String
 cookieHeader c =
   let
     parts =
@@ -257,48 +253,48 @@ cookieHeader c =
       ])
   in S.join "; " (V.toList parts)
 
-maybeAttr : (prefix : String) -> (m : Maybe String) -> Vector String
+maybeAttr : String -> Maybe String -> Vector String
 maybeAttr prefix m =
   case m of
     Just v -> V.singleton (prefix ++ v)
     Nothing -> V.empty
 
-sameSiteText : (s : SameSite) -> String
+sameSiteText : SameSite -> String
 sameSiteText SameSite.Strict = "SameSite=Strict"
 sameSiteText SameSite.Lax = "SameSite=Lax"
 sameSiteText SameSite.NoRestriction = "SameSite=None"
 
 -- An attribute's value with `;`, `,`, `%`, spaces and control characters
 -- escaped.
-attribute : (s : String) -> String
+attribute : String -> String
 attribute s =
   Url.escapeExcept (\(n : Int) -> n > 32 and n != 127 and n != 59 and n != 37 and n != 44) s
 
 -- `r`, setting `c`.
 @pub
-setCookie : (c : Cookie) -> (r : Response) -> Response
+setCookie : Cookie -> Response -> Response
 setCookie c r = withHeader "Set-Cookie" (cookieHeader c) r
 
 -- --- what may be sent --------------------------------------------------------
 
 -- A header name is a token: letters, digits and ``!#$%&'*+-.^_`|~``.
 @pub
-validName : (name : String) -> Bool
+validName : String -> Bool
 validName name = isToken name
 
 -- A header value has no control character but a tab: no CR, no LF, no NUL.
 @pub
-validValue : (value : String) -> Bool
+validValue : String -> Bool
 validValue value = allBytes (\(n : Int) -> n == 9 or (n >= 32 and n != 127)) value
 
-badHeader : (h : (String, String)) -> Bool
+badHeader : (String, String) -> Bool
 badHeader h = not (validName (fst h)) or not (validValue (snd h))
 
 -- `r`, if it can be sent as it is: its status from 200 to 999 (a 1xx is the
 -- server's to send, not a handler's), and every header
 -- a token and a value with no control characters. Otherwise why not.
 @pub
-checkResponse : (r : Response) -> Result String Response
+checkResponse : Response -> Result String Response
 checkResponse r
   | r.status < 200 or r.status > 999 =
     Err ("the status " ++ showInt r.status ++ " is not one a handler may answer: 200 to 999")

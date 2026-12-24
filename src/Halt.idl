@@ -23,12 +23,12 @@ effect Halt (r : Type) where
 
 -- Answer `r`, and go no further.
 @pub
-stop : {a : Type} -> (r : Response) -> a ! {Halt Response | e}
+stop : {a : Type} -> Response -> a ! {Halt Response | e}
 stop r = halt r
 
 -- What `m` holds, or else answer `otherwise`.
 @pub
-need : {a : Type} -> (otherwise : Response) -> (m : Maybe a) -> a ! {Halt Response | e}
+need : {a : Type} -> Response -> Maybe a -> a ! {Halt Response | e}
 need otherwise m =
   case m of
     Just x -> x
@@ -36,11 +36,7 @@ need otherwise m =
 
 -- What `r` holds, or else answer what `otherwise` makes of why not.
 @pub
-needOk
-   : {a : Type}
-  -> (otherwise : (why : String) -> Response)
-  -> (r : Result String a)
-  -> a ! {Halt Response | e}
+needOk : {a : Type} -> (String -> Response) -> Result String a -> a ! {Halt Response | e}
 needOk otherwise r =
   case r of
     Ok x -> x
@@ -48,7 +44,7 @@ needOk otherwise r =
 
 -- `h`, with any response it stops with as its answer.
 @pub
-halting : (h : (r : Request) -> Response ! {Halt Response | e}) -> (req : Request) -> Response ! e
+halting : (Request -> Response ! {Halt Response | e}) -> Request -> Response ! e
 halting h req =
   handle h req with
     return x -> x

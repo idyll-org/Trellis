@@ -26,12 +26,7 @@ use Trellis.Middleware (isolate, recover, logRequests, timing)
 use Trellis.Tests.Support (repeat, vec)
 
 -- `act` of the port a server of `h` listens on, the server stopped after.
-withServer
-   : {a : Type}
-  -> (cfg : Config)
-  -> (h : (r : Request) -> Response ! Eff)
-  -> (act : (p : Int) -> a ! Eff)
-  -> a ! Eff
+withServer : {a : Type} -> Config -> (Request -> Response ! Eff) -> (Int -> a ! Eff) -> a ! Eff
 withServer cfg h act =
   case Net.listen "127.0.0.1" 0 of
     Err why -> act 0
@@ -50,7 +45,7 @@ withServer cfg h act =
       in r
 
 -- `raw` sent as it is, and everything the server answers until it closes.
-exchange : (port : Int) -> (raw : String) -> String ! Eff
+exchange : Int -> String -> String ! Eff
 exchange port raw =
   case Net.connect "127.0.0.1" port of
     Err why -> "cannot connect: " ++ why
@@ -62,38 +57,38 @@ exchange port raw =
       in bytesToString got
 
 @terminating
-readAll : (c : Stream) -> (have : Array UInt8) -> Array UInt8 ! Eff
+readAll : Stream -> Array UInt8 -> Array UInt8 ! Eff
 readAll c have =
   case Net.read c 65536 of
     Err why -> have
     Ok more -> if bytesLength more == 0 then have else readAll c (bytesConcat have more)
 
-statusOf : (raw : String) -> String
+statusOf : String -> String
 statusOf raw = S.take raw 12
 
-get : (port : Int) -> (path : String) -> Result String Http.Response ! Eff
+get : Int -> String -> Result String Http.Response ! Eff
 get port path = Http.get ("http://127.0.0.1:" ++ showInt port ++ path)
 
-httpStatus : (r : Http.Response) -> Int
+httpStatus : Http.Response -> Int
 httpStatus (Http.Response.Response st hs b) = st
 
 small : Config
 small = withTimeout 5000 (withMaxHead 1024 (withMaxBody 64 defaults))
 
-echo : (r : Request) -> Response
+echo : Request -> Response
 echo r =
   withHeader "X-Remote" (remoteAddress r) (text 200 (requestMethod r ++ " " ++ requestPath r ++ " " ++ requestQuery r ++ " " ++ bodyText r))
 
-okOf : {a : Type} -> (r : Result String a) -> Maybe a
+okOf : {a : Type} -> Result String a -> Maybe a
 okOf r =
   case r of
     Ok x -> Just x
     Err e -> Nothing
 
-statusCode : (r : Result String Http.Response) -> Maybe Int
+statusCode : Result String Http.Response -> Maybe Int
 statusCode r = M.map httpStatus (okOf r)
 
-bodyOf : (r : Result String Http.Response) -> Maybe String
+bodyOf : Result String Http.Response -> Maybe String
 bodyOf r = M.map Http.bodyText (okOf r)
 
 @test
@@ -109,7 +104,7 @@ aRequestIsAnswered u =
           c = assert (M.isJust (Http.header "date" (Http.responseHeaders resp))) "a Date"
         in assert (S.startsWith "127.0.0.1" (M.withDefault "" (Http.header "x-remote" (Http.responseHeaders resp)))) "the client's address")
 
-echoJson : (r : Request) -> Response
+echoJson : Request -> Response
 echoJson r =
   case jsonBody r of
     Ok v -> json 200 (J.jObject (V.singleton ("got", v)))
@@ -177,7 +172,7 @@ aRequestPastItsDeadlineIsClosed u =
 
 -- How many bytes `c` gives before it ends, counting no further than `most`.
 @terminating
-countUpTo : (c : Stream) -> (got : Int) -> (most : Int) -> Int ! Eff
+countUpTo : Stream -> Int -> Int -> Int ! Eff
 countUpTo c got most
   | got >= most = got
   | otherwise =
@@ -185,7 +180,7 @@ countUpTo c got most
       Err why -> got
       Ok more -> if bytesLength more == 0 then got else countUpTo c (got + bytesLength more) most
 
-endlessOf : (chunk : Array UInt8) -> (r : Request) -> Response
+endlessOf : Array UInt8 -> Request -> Response
 endlessOf chunk r = stream 200 "text/plain" (\(u : ()) -> Just chunk)
 
 -- An answer that never ends, to a client that does not read it: the write
@@ -255,7 +250,7 @@ anAmbiguousLengthIsRefused u =
       g = assertEq (statusOf (exchange p old)) "HTTP/1.1 400" "chunked from HTTP/1.0"
     in assertEq (statusOf (exchange p folded)) "HTTP/1.1 400" "folded")
 
-chunked : (sizeLine : String) -> String
+chunked : String -> String
 chunked sizeLine =
   "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ++ sizeLine ++ "\r\nhello\r\n0\r\n\r\n"
 
@@ -287,7 +282,7 @@ aChunkSizeLineIsRfc9112s u =
         L.filter (\(l : String) -> statusOf (exchange p (chunked l)) != "HTTP/1.1 400") lines
     in assertEq refused Nil "each refused")
 
-withTrailer : (p : Int) -> (t : String) -> String ! Eff
+withTrailer : Int -> String -> String ! Eff
 withTrailer p t =
   statusOf (exchange p ("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nhi\r\n0\r\n" ++ t ++ "\r\n"))
 
@@ -360,7 +355,7 @@ aTargetMayBeAWholeUrl u =
 
 -- --- responses ---------------------------------------------------------------
 
-evil : (r : Request) -> Response
+evil : Request -> Response
 evil r = withHeader "X-Name" (M.withDefault "" (queryParam "name" r)) (text 200 "fine")
 
 @test
@@ -374,7 +369,7 @@ aHeaderWithALineBreakIsNeverSent u =
       b = refuteThat (S.contains "evil" answer) "not sent"
     in refuteThat (S.contains "fine" answer) "nor the body")
 
-liar : (body : String) -> (r : Request) -> Response
+liar : String -> Request -> Response
 liar body r = withHeader "Content-Length" "1" (text 200 body)
 
 @test
@@ -426,14 +421,14 @@ pipelinedRequestsAreEachAnswered u =
       b = assert (S.contains "POST /b  de" answer) "chunked"
     in assert (S.endsWith "GET /c  " answer) "and the last")
 
-counting : (r : Request) -> Response ! Eff
+counting : Request -> Response ! Eff
 counting r =
   let
     left = Thread.newChannel ()
     u = Thread.send left 3
   in stream 200 "text/plain" (\(v : ()) -> countDown left)
 
-countDown : (left : Channel Int) -> Maybe (Array UInt8) ! Eff
+countDown : Channel Int -> Maybe (Array UInt8) ! Eff
 countDown left =
   let
     n = Thread.receive left
@@ -470,7 +465,7 @@ aClientThatAsksToContinueIsTold u =
 
 -- --- failures ----------------------------------------------------------------
 
-boom : (r : Request) -> Response
+boom : Request -> Response
 boom r = text 200 (showInt (100 / M.withDefault 0 (S.toInt (S.drop (requestPath r) 1))))
 
 @test
@@ -491,7 +486,7 @@ aFailingHandlerNotIsolatedEndsOnlyItsConnection u =
       a = assertEq (exchange p "GET /0 HTTP/1.1\r\nHost: x\r\n\r\n") "" "no answer"
     in assertEq (bodyOf (get p "/4")) (Just "25") "the next is answered")
 
-raising : (r : Request) -> Response ! {Exn String | e}
+raising : Request -> Response ! {Exn String | e}
 raising r = throw "the database is down"
 
 @test
@@ -515,7 +510,7 @@ aThrowUnderRecoverAndLoggingLeavesTheServerServing u =
 roomy : Config
 roomy = withTimeout 5000 (withMaxHead 1024 (withMaxBody 200000 defaults))
 
-sized : (r : Request) -> Response
+sized : Request -> Response
 sized r =
   text 200 (requestMethod r ++ " " ++ requestPath r ++ " " ++ showInt (bytesLength (requestBody r)))
 
@@ -538,7 +533,7 @@ aBodyOfManySmallChunksIsReadInTime u =
         "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ++ repeat "1\r\nx\r\n" 30000 ++ "0\r\n\r\n"
     in assert (S.endsWith "POST /c 30000" (exchange p raw)) "thirty thousand chunks")
 
-hostOf : (r : Request) -> Response
+hostOf : Request -> Response
 hostOf r = text 200 (M.withDefault "none" (header "Host" r))
 
 @test
@@ -550,7 +545,7 @@ aWholeUrlsAuthorityIsTheHost u =
         assert (S.endsWith "\r\n\r\nreal.example:8080" (exchange p "GET http://real.example:8080/a HTTP/1.1\r\nHost: other\r\nConnection: close\r\n\r\n")) "the target's"
     in assert (S.endsWith "\r\n\r\nold.example" (exchange p "GET http://old.example/ HTTP/1.0\r\n\r\n")) "added for HTTP/1.0")
 
-withHost : (p : Int) -> (h : String) -> String ! Eff
+withHost : Int -> String -> String ! Eff
 withHost p h =
   statusOf (exchange p ("GET / HTTP/1.1\r\nHost: " ++ h ++ "\r\nConnection: close\r\n\r\n"))
 
@@ -585,12 +580,12 @@ aHostIsAHostAndAPort u =
       b = assertEq refused Nil "each refused"
     in assertEq (statusOf (exchange p "GET / HTTP/1.0\r\nHost: a\r\nHost: b\r\n\r\n")) "HTTP/1.1 400" "two, from HTTP/1.0 too")
 
-endlessCounted : (made : TVar Int) -> (chunk : Array UInt8) -> (r : Request) -> Response
+endlessCounted : TVar Int -> Array UInt8 -> Request -> Response
 endlessCounted made chunk r =
   stream 200 "text/plain" (\(u : ()) ->
     let v = atomically (\(w : ()) -> writeTVar made (readTVar made + 1)) in Just chunk)
 
-firstRead : (c : Stream) -> String ! Eff
+firstRead : Stream -> String ! Eff
 firstRead c =
   case Net.read c 65536 of
     Ok b -> bytesToString b
@@ -625,7 +620,7 @@ anEndlessStreamToHttp10IsWrittenAsItComesAndStops u =
         in assert (before < 1024) ("never far ahead of the client: " ++ showInt before ++ " chunks"))
 
 -- Whether `t` ends within `ms` milliseconds.
-endsWithin : (ms : Int) -> (t : Task ()) -> Bool ! Eff
+endsWithin : Int -> Task () -> Bool ! Eff
 endsWithin ms t =
   let
     ch = Thread.newChannel ()
@@ -659,7 +654,7 @@ closingTheListenerAtTheLimitStopsTheServer u =
             y = Net.close held
           in assertEq ended True "serveOn returned"
 
-slowFinishing : (finished : TVar Bool) -> (r : Request) -> Response ! Eff
+slowFinishing : TVar Bool -> Request -> Response ! Eff
 slowFinishing finished r =
   let
     u = sleep 1500
