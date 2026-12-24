@@ -105,14 +105,12 @@ guard
   -> (answers : Channel Answer)
   -> (t : Task ())
   -> () ! Runtime
-guard parent child answers t =
-  let
+guard parent child answers t
+  | not (Watch.alive parent) = Thread.cancel t
+  | not (Watch.alive child) = Thread.send answers Answer.Failed
+  | otherwise = guard parent child answers t
+  where
     u = sleep Watch.every
-  in if not (Watch.alive parent)
-    then Thread.cancel t
-    else if not (Watch.alive child)
-      then Thread.send answers Answer.Failed
-      else guard parent child answers t
 
 -- --- limits ------------------------------------------------------------------
 
