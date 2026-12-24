@@ -102,7 +102,6 @@ fit pieces segs i j got prefix
           then Nothing
           else let
             raw = V.getOr "" segs j
-          in let
             seg = Url.decodeSegment raw
           in case piece of
             Piece.Word w -> if w == seg then fit pieces segs (i + 1) (j + 1) got prefix else Nothing

@@ -62,19 +62,12 @@ isolate : (h : (r : Request) -> Response ! Eff) -> (req : Request) -> Response !
 isolate h req =
   let
     answers = Thread.newChannel ()
-  in let
     tokens = Thread.newChannel ()
-  in let
     mine = Watch.token ()
-  in let
     t = Thread.spawn (\(u : ()) -> worker h req answers tokens)
-  in let
     g = Thread.spawn (\(u : ()) -> guard mine (Thread.receive tokens) answers t)
-  in let
     got = Thread.receive answers
-  in let
     c = Thread.cancel g
-  in let
     d = Watch.release mine
   in case got of
     Answer.Gave resp -> resp
@@ -146,11 +139,8 @@ logRequests
 logRequests h req =
   let
     began = monotonic ()
-  in let
     resp = h req
-  in let
     took = monotonic () - began
-  in let
     u =
       Log.info (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " " ++ showInt (responseStatus resp) ++ " " ++ Time.formatNanos took)
   in resp
@@ -162,9 +152,7 @@ timing : (h : (r : Request) -> Response ! {Time | e}) -> (req : Request) -> Resp
 timing h req =
   let
     began = monotonic ()
-  in let
     resp = h req
-  in let
     micros = (monotonic () - began) / 1000
   in withHeader "Server-Timing" ("app;dur=" ++ showInt (micros / 1000) ++ "." ++ pad3 (micros % 1000)) resp
 
@@ -304,7 +292,6 @@ allowing : (c : Cors) -> (o : String) -> (r : Response) -> Response
 allowing c o r =
   let
     withOrigin = setHeader "Access-Control-Allow-Origin" o r
-  in let
     varied = if o == "*" then withOrigin else withHeader "Vary" "Origin" withOrigin
   in if c.corsCredentials
     then setHeader "Access-Control-Allow-Credentials" "true" varied

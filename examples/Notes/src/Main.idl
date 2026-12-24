@@ -67,17 +67,17 @@ adding : (db : TVar Db) -> (words : String) -> Note ! Stm
 adding db words =
   let
     d = readTVar db
-  in let
     note = Note { noteId = d.next, words = words }
-  in let u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note }) in note
+    u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
+  in note
 
 removing : (db : TVar Db) -> (id : Int) -> Bool ! Stm
 removing db id =
   let
     d = readTVar db
-  in let
     kept = V.filter (\(n : Note) -> n.noteId != id) d.notes
-  in let u = writeTVar db (Db { next = d.next, notes = kept }) in V.len kept != V.len d.notes
+    u = writeTVar db (Db { next = d.next, notes = kept })
+  in V.len kept != V.len d.notes
 
 -- --- the handlers --------------------------------------------------------------
 
@@ -91,7 +91,6 @@ create : (r : Request) -> Response ! {Store Note, Halt Response | e}
 create r =
   let
     body = needOk (\(why : String) -> jsonError 400 why) (jsonBody r)
-  in let
     words =
       need (jsonError 422 "expected {\"text\": \"...\"}") (M.andThen J.asString (J.get "text" body))
   in if S.isEmpty (S.trim words)
@@ -150,9 +149,7 @@ main : () -> () ! Eff
 main u =
   let
     db = newTVarIO (Db { next = 1, notes = V.empty })
-  in let
     hits = newTVarIO 0
-  in let
     port = M.withDefault 8080 (M.andThen S.toInt (getEnv "PORT"))
   in case serve (withPort port defaults) (app db hits "public") of
     Err why -> putStrLn ("cannot serve: " ++ why)
@@ -175,13 +172,10 @@ notesAreAddedFoundAndRemoved : () -> () ! Eff
 notesAreAddedFoundAndRemoved u =
   let
     h = app (fresh ()) (newTVarIO 0) "public"
-  in let
     a =
       assertEq (call h (posting "{\"text\": \"milk\"}")) (201, "{\"id\":1,\"text\":\"milk\"}") "added"
-  in let
     b =
       assertEq (call h (request "GET" "/api/notes/1")) (200, "{\"id\":1,\"text\":\"milk\"}") "found"
-  in let
     c = assertEq (call h (request "DELETE" "/api/notes/1")) (204, "") "removed"
   in assertEq (call h (request "GET" "/api/notes")) (200, "[]") "none left"
 
@@ -190,9 +184,7 @@ aBadNoteIsAnsweredWithWhy : () -> () ! Eff
 aBadNoteIsAnsweredWithWhy u =
   let
     h = app (fresh ()) (newTVarIO 0) "public"
-  in let
     a = assertEq (fst (call h (posting "{\"text\": 5}"))) 422 "not text"
-  in let
     b = assertEq (fst (call h (posting "{"))) 400 "not JSON"
   in assertEq (fst (call h (request "PUT" "/api/notes/1"))) 405 "no such method"
 
@@ -201,10 +193,7 @@ requestsAreCounted : () -> () ! Eff
 requestsAreCounted u =
   let
     hits = newTVarIO 0
-  in let
     h = app (fresh ()) hits "public"
-  in let
     a = call h (request "GET" "/api/notes")
-  in let
     b = call h (request "GET" "/api/notes")
   in assertEq (call h (request "GET" "/api/stats")) (200, "{\"requests\":3}") "three"

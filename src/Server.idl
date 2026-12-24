@@ -155,7 +155,8 @@ serve cfg h =
     Ok l ->
       let
         u = Log.info ("serving http on " ++ cfg.host ++ ":" ++ showInt cfg.port)
-      in let v = serveOn cfg l h in Ok ()
+        v = serveOn cfg l h
+      in Ok ()
 
 -- Each connection `l` takes, answered on a thread of its own, until `l` is
 -- closed. What a test wants: listen on port 0, ask `Std.Net.port` which port
@@ -182,11 +183,13 @@ acceptFrom cfg l h open
         if closed l
           then ()
           else -- Out of file handles, say: wait a little rather than spin.
-          let v = Log.warn ("accept: " ++ why) in let w = sleep 100 in acceptFrom cfg l h open
+          let
+            v = Log.warn ("accept: " ++ why)
+            w = sleep 100
+          in acceptFrom cfg l h open
       Ok accepted ->
         let
           v = atomically (\(u : ()) -> writeTVar open (readTVar open + 1))
-        in let
           w = Thread.spawn (\(u : ()) -> supervise cfg (fst accepted) (snd accepted) h open)
         in acceptFrom cfg l h open
 
@@ -226,24 +229,22 @@ supervise
 supervise cfg s peer h open =
   let
     events = Thread.newChannel ()
-  in let
     tokens = Thread.newChannel ()
-  in let
     t = Thread.spawn (\(u : ()) -> connection cfg s peer h events tokens)
-  in let
     tk = Thread.receive tokens
-  in let
     clock = Thread.spawn (\(u : ()) -> ticking events)
-  in let
     w = watch cfg t tk events "" 0
-  in let
     c = Thread.cancel clock
-  in let x = Net.close s in atomically (\(u : ()) -> writeTVar open (readTVar open - 1))
+    x = Net.close s
+  in atomically (\(u : ()) -> writeTVar open (readTVar open - 1))
 
 @terminating
 ticking : (events : Channel Event) -> () ! Runtime
 ticking events =
-  let u = sleep Watch.every in let v = Thread.send events Event.Tick in ticking events
+  let
+    u = sleep Watch.every
+    v = Thread.send events Event.Tick
+  in ticking events
 
 -- What the supervisor sees, until the connection ends. `answering` is the
 -- request being answered, if one is; `began` when the latest began.
@@ -267,7 +268,8 @@ watch cfg t tk events answering began =
       | cfg.deadline > 0 and began > 0 and monotonic () - began > cfg.deadline * 1000000 ->
         let
           u = Log.debug "a request took longer than its deadline, and its connection was closed"
-        in let v = Thread.cancel t in unanswered answering
+          v = Thread.cancel t
+        in unanswered answering
       | not (Watch.alive tk) -> unanswered answering
       | otherwise -> watch cfg t tk events answering began
 
@@ -287,11 +289,8 @@ asHttp h r =
     Http.Request.Request method path query headers body ->
       let
         answer = safe (h (requestOf method path query headers body ""))
-      in let
         gathered = gatheredOf answer
-      in let
         resp = fst gathered
-      in let
         own = V.filter (\(hd : (String, String)) -> not (framing (fst hd))) (responseHeaders resp)
       in if method == "HEAD"
         then Http.Response.Response
@@ -397,7 +396,6 @@ headWith
 headWith cfg s parts total tail more =
   let
     window = bytesConcat tail more
-  in let
     all = V.pushBack parts more
   in case blankAt window 0 of
     Just k ->
@@ -578,7 +576,6 @@ extensionsFrom b i
       then False
       else let
         k = spaces b (j + 1)
-      in let
         t = tokenEnd b k
       in if t == k
         then False
@@ -639,7 +636,6 @@ headerOf l
       Just i ->
         let
           name = S.take l i
-        in let
           value = S.trim (S.drop l (i + 1))
         in if not (isToken name)
           then refuse 400 "a header's name is not a token"
@@ -685,7 +681,6 @@ framingOf
 framingOf cfg old headers =
   let
     encodings = allOf "Transfer-Encoding" headers
-  in let
     lengths = allOf "Content-Length" headers
   in if not (V.isEmpty encodings)
     then (if old
@@ -733,9 +728,7 @@ partsOf t =
       else if S.startsWith "http://" low or S.startsWith "https://" low
         then let
           rest = S.drop t (M.withDefault 0 (S.indexOf "://" t) + 3)
-        in let
           cut = min (cutAt "/" rest) (cutAt "?" rest)
-        in let
           authority = S.take rest cut
         in if cut == 0 or S.contains "@" authority
           then Nothing
@@ -813,17 +806,13 @@ readRequestFrom cfg s peer have =
     Ok (head, rest) ->
       let
         all = V.fromList (S.split "\r\n" (bytesToString head))
-      in let
         lines = if V.getOr "x" all 0 == "" then V.drop all 1 else all
-      in let
         words = V.fromList (S.split " " (V.getOr "" lines 0))
       in if V.len words != 3
         then refuse 400 "not a request line"
         else let
           method = V.getOr "" words 0
-        in let
           target = V.getOr "" words 1
-        in let
           version = V.getOr "" words 2
         in if not (isToken method)
           then refuse 400 "the method is not a token"
@@ -851,9 +840,7 @@ withHeaders
 withHeaders cfg s peer method version (authority, path, query) sent rest =
   let
     old = version == "HTTP/1.0"
-  in let
     hosts = allOf "Host" sent
-  in let
     headers = withAuthority authority sent
   in if V.len hosts > 1
     then refuse 400 "a request has at most one Host"
@@ -871,7 +858,6 @@ withHeaders cfg s peer method version (authority, path, query) sent rest =
               Ok (body, after) ->
                 let
                   connection = S.toLower (S.join "," (V.toList (allOf "Connection" headers)))
-                in let
                   keep =
                     if old
                       then S.contains "keep-alive" connection
@@ -905,7 +891,6 @@ continueIfAsked
 continueIfAsked s headers framing =
   let
     asked = M.withDefault "" (M.map S.toLower (Http.header "Expect" headers)) == "100-continue"
-  in let
     hasBody =
       (case framing of
         Framing.NoBody -> False
@@ -958,28 +943,21 @@ writeResponse
 writeResponse s method old r keep =
   let
     resp = safe r
-  in let
     st = responseStatus resp
-  in let
     noBody = st == 204 or st == 304
-  in let
     bodiless = method == "HEAD" or noBody
-  in let
     dated =
       if M.isJust (responseHeader "Date" resp)
         then V.empty
         else V.singleton ("Date", httpDate (now ()))
-  in let
     own =
       V.append (V.filter (\(h : (String, String)) ->
         not (framing (fst h))) (responseHeaders resp)) dated
-  in let
     start = "HTTP/1.1 " ++ showInt st ++ " " ++ reason st ++ "\r\n"
   in case responseBody resp of
     Body.Fixed b ->
       let
         sized = if noBody then V.empty else V.singleton ("Content-Length", showInt (bytesLength b))
-      in let
         head =
           start ++ headLines (V.append (V.append own sized) (V.singleton (connectionHeader keep))) ++ "\r\n"
       in (case Net.writeText s head of
@@ -1090,15 +1068,10 @@ httpDate ms =
   -- `2026-09-14T17:04:05.123Z`, and `Mon 14 Sep 2026 17:04:05 UTC`
   let
     iso = Time.formatTimestamp ms
-  in let
     dash = M.withDefault 4 (S.indexOfFrom "-" iso 1)
-  in let
     year = showInt (M.withDefault 0 (S.toInt (S.take iso dash)))
-  in let
     month = M.withDefault 1 (S.toInt (S.slice iso (dash + 1) (dash + 3)))
-  in let
     day = S.slice iso (dash + 4) (dash + 6)
-  in let
     clock = S.slice iso (dash + 7) (dash + 15)
   in S.take (Time.formatReadable ms) 3 ++ ", " ++ day ++ " " ++ S.take (Time.monthName month) 3 ++ " " ++ year ++ " " ++ clock ++ " GMT"
 
@@ -1118,9 +1091,9 @@ connection
 connection cfg s peer h events tokens =
   let
     u = Thread.send tokens (Watch.token ())
-  in let
     ok = answered cfg s peer h events
-  in let v = Net.close s in Thread.send events (Event.Ended ok)
+    v = Net.close s
+  in Thread.send events (Event.Ended ok)
 
 -- The requests of the connection: `True` if they ended, `False` if a handler
 -- gave up.
@@ -1148,23 +1121,20 @@ requests
 requests cfg s peer h events have =
   let
     t = Net.setTimeout s cfg.timeout
-  in let
     k = Thread.send events Event.Begun
   in case readRequestFrom cfg s peer have of
     Err Failure.Gone -> ()
     Err (Failure.Refuse status why) ->
       let
         u = Log.debug ("refused a request from " ++ peer ++ ": " ++ why)
-      in let w = writeResponse s "GET" False (text status (why ++ "\n")) False in linger s
+        w = writeResponse s "GET" False (text status (why ++ "\n")) False
+      in linger s
     Ok got ->
       let
         req = got.readRequest
-      in let
         a =
           Thread.send events (Event.Answering (clean (requestMethod req) ++ " " ++ clean (requestPath req)))
-      in let
         resp = h req
-      in let
         b = Thread.send events Event.Answered
       in case writeResponse s (requestMethod req) got.readOld resp got.readKeep of
         Err why -> Log.debug ("a response was not sent: " ++ why)
