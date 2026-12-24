@@ -26,14 +26,14 @@ site name =
     g = writeString (dir ++ "/public/.env") "TOKEN=1"
   in dir
 
-fetch : (dir : String) -> (target : String) -> (Int, String, String) ! {Fs, Process | e}
+fetch : (dir : String) -> (target : String) -> (Int, String, String) ! {Fs, Process}
 fetch dir target =
   let
     app = router (V.singleton (get "/static/*" (serveDir (dir ++ "/public"))))
     r = app (request "GET" target)
   in (responseStatus r, M.withDefault "" (responseHeader "Content-Type" r), responseText r)
 
-statusOf : (dir : String) -> (target : String) -> (String, Int) ! {Fs, Process | e}
+statusOf : (dir : String) -> (target : String) -> (String, Int) ! {Fs, Process}
 statusOf dir target = case fetch dir target of (s, ty, body) -> (target, s)
 
 @test
