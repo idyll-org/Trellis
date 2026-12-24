@@ -13,7 +13,7 @@ use Trellis.Tests.Support (vec)
 
 -- A directory of files under `target`, from where the tests were started,
 -- and a secret beside it, for one test.
-site : (name : String) -> String ! {Fs, Process | e}
+site : String -> String ! {Fs, Process | e}
 site name =
   let
     dir = M.withDefault "." (getEnv "PWD") ++ "/target/trellis-tests/" ++ name
@@ -26,14 +26,14 @@ site name =
     g = writeString (dir ++ "/public/.env") "TOKEN=1"
   in dir
 
-fetch : (dir : String) -> (target : String) -> (Int, String, String) ! {Fs, Process}
+fetch : String -> String -> (Int, String, String) ! {Fs, Process}
 fetch dir target =
   let
     app = router (V.singleton (get "/static/*" (serveDir (dir ++ "/public"))))
     r = app (request "GET" target)
   in (responseStatus r, M.withDefault "" (responseHeader "Content-Type" r), responseText r)
 
-statusOf : (dir : String) -> (target : String) -> (String, Int) ! {Fs, Process}
+statusOf : String -> String -> (String, Int) ! {Fs, Process}
 statusOf dir target = case fetch dir target of (s, ty, body) -> (target, s)
 
 @test

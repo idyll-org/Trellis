@@ -89,7 +89,7 @@ aHeaderWithALineBreakIsRefused u =
     1000
   ]) Nil "1xx is the server's"
 
-isOk : {a b : Type} -> (r : Result a b) -> Bool
+isOk : {a b : Type} -> Result a b -> Bool
 isOk r =
   case r of
     Ok x -> True

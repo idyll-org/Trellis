@@ -48,7 +48,7 @@ use Trellis.Response (Response, text, bytes)
 
 -- Each file under `root` by the route's `*` capture.
 @pub
-serveDir : (root : String) -> (req : Request) -> Response ! {Fs, Process | e}
+serveDir : String -> Request -> Response ! {Fs, Process | e}
 serveDir root req =
   case safeParts (M.withDefault "" (param "*" req)) of
     Nothing -> notFound ()
@@ -56,7 +56,7 @@ serveDir root req =
 
 -- `p` from where the program was started, if it is relative.
 @pub
-resolved : (p : String) -> String ! {Process | e}
+resolved : String -> String ! {Process | e}
 resolved p
   | Path.isAbsolute p = p
   | otherwise =
@@ -66,12 +66,12 @@ resolved p
 
 -- The file at `path`, or the `index.html` in it if it is a directory.
 @pub
-serveFile : (path : String) -> Response ! {Fs | e}
+serveFile : String -> Response ! {Fs | e}
 serveFile path
   | isDir path = fileAt (Path.join path "index.html")
   | otherwise = fileAt path
 
-fileAt : (path : String) -> Response ! {Fs | e}
+fileAt : String -> Response ! {Fs | e}
 fileAt path
   | not (isFile path) = notFound ()
   | otherwise =
@@ -86,7 +86,7 @@ notFound u = text 404 "not found\n"
 -- hidden: see above for what is refused. An empty segment, as `a//b` has, is
 -- skipped.
 @pub
-safeParts : (rel : String) -> Maybe (Vector String)
+safeParts : String -> Maybe (Vector String)
 safeParts rel
   | S.startsWith "/" rel or not (allBytes safeByte rel) = Nothing
   | otherwise =
@@ -94,7 +94,7 @@ safeParts rel
       parts = V.filter (\(p : String) -> not (S.isEmpty p)) (V.fromList (S.split "/" rel))
     in if V.any unsafePart parts then Nothing else Just parts
 
-unsafePart : (p : String) -> Bool
+unsafePart : String -> Bool
 unsafePart p =
   S.startsWith "." p
     or S.contains "~" p
@@ -105,11 +105,11 @@ unsafePart p =
 -- What Windows takes a name for when it looks for a device: what comes
 -- before the first dot, without the spaces and dots after it, in small
 -- letters. `con .txt` is `con`.
-deviceBase : (p : String) -> String
+deviceBase : String -> String
 deviceBase p = S.toLower (trimEnd (V.getOr "" (V.fromList (S.split "." p)) 0))
 
 @terminating
-trimEnd : (s : String) -> String
+trimEnd : String -> String
 trimEnd s
   | S.endsWith " " s or S.endsWith "." s = trimEnd (S.take s (S.byteLength s - 1))
   | otherwise = s
@@ -125,13 +125,13 @@ devices =
   ])
 
 -- Not a control character, a backslash or a colon.
-safeByte : (n : Int) -> Bool
+safeByte : Int -> Bool
 safeByte n = n >= 32 and n != 127 and n != 92 and n != 58
 
 -- The media type a file's extension says it is; `application/octet-stream`
 -- for one it does not.
 @pub
-contentType : (path : String) -> String
+contentType : String -> String
 contentType path =
   case S.toLower (Path.extension path) of
     "html" -> "text/html; charset=utf-8"

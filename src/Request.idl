@@ -40,59 +40,59 @@ record Request = {
 }
 
 @pub
-requestMethod : (r : Request) -> String
+requestMethod : Request -> String
 requestMethod r = r.method
 
 @pub
-requestPath : (r : Request) -> String
+requestPath : Request -> String
 requestPath r = r.path
 
 @pub
-requestQuery : (r : Request) -> String
+requestQuery : Request -> String
 requestQuery r = r.query
 
 @pub
-requestHeaders : (r : Request) -> Vector (String, String)
+requestHeaders : Request -> Vector (String, String)
 requestHeaders r = r.headers
 
 @pub
-requestBody : (r : Request) -> Array UInt8
+requestBody : Request -> Array UInt8
 requestBody r = r.body
 
 -- The route's captures, decoded.
 @pub
-captures : (r : Request) -> Vector (String, String)
+captures : Request -> Vector (String, String)
 captures r = r.params
 
 -- The route's captures, as they were sent.
 @pub
-rawCaptures : (r : Request) -> Vector (String, String)
+rawCaptures : Request -> Vector (String, String)
 rawCaptures r = r.rawParams
 
 -- The client's address, where the server knows it.
 @pub
-remoteAddress : (r : Request) -> String
+remoteAddress : Request -> String
 remoteAddress r = r.remote
 
 -- `r` with the captures `ps`, decoded, in place of those it had.
 @pub
-withCaptures : (ps : Vector (String, String)) -> (r : Request) -> Request
+withCaptures : Vector (String, String) -> Request -> Request
 withCaptures ps r = { r | params = ps }
 
 -- `r` with the captures `ps`, as sent, in place of those it had.
 @pub
-withRawCaptures : (ps : Vector (String, String)) -> (r : Request) -> Request
+withRawCaptures : Vector (String, String) -> Request -> Request
 withRawCaptures ps r = { r | rawParams = ps }
 
 -- A request of every part: what the server makes of what it read.
 @pub
 requestOf
-   : (method : String)
-  -> (path : String)
-  -> (query : String)
-  -> (headers : Vector (String, String))
-  -> (body : Array UInt8)
-  -> (remote : String)
+   : String
+  -> String
+  -> String
+  -> Vector (String, String)
+  -> Array UInt8
+  -> String
   -> Request
 requestOf method path query headers body remote =
   Request {
@@ -110,18 +110,18 @@ requestOf method path query headers body remote =
 -- body: what a test hands a handler, with `withBody` and `withRequestHeader`
 -- for the rest.
 @pub
-request : (method : String) -> (target : String) -> Request
+request : String -> String -> Request
 request method target =
   case S.indexOf "?" target of
     Just i -> requestOf method (S.take target i) (S.drop target (i + 1)) V.empty bytesEmpty ""
     Nothing -> requestOf method target "" V.empty bytesEmpty ""
 
 @pub
-withBody : (body : String) -> (r : Request) -> Request
+withBody : String -> Request -> Request
 withBody body r = { r | body = stringToBytes body }
 
 @pub
-withRequestHeader : (name : String) -> (value : String) -> (r : Request) -> Request
+withRequestHeader : String -> String -> Request -> Request
 withRequestHeader name value r = { r | headers = V.pushBack r.headers (name, value) }
 
 -- --- the route's captures ----------------------------------------------------
@@ -129,7 +129,7 @@ withRequestHeader name value r = { r | headers = V.pushBack r.headers (name, val
 -- The capture called `name`: `/users/:id` captures `id`, and a trailing `*`
 -- captures `*`.
 @pub
-param : (name : String) -> (r : Request) -> Maybe String
+param : String -> Request -> Maybe String
 param name r = Url.lookup name r.params
 
 -- The capture called `name`, if it is a whole number written the one way
@@ -139,7 +139,7 @@ param name r = Url.lookup name r.params
 -- the router did not record as sent -- one a test put in the captures -- is
 -- read from those.
 @pub
-paramInt : (name : String) -> (r : Request) -> Maybe Int
+paramInt : String -> Request -> Maybe Int
 paramInt name r =
   case Url.lookup name r.rawParams of
     Just raw -> Url.wholeNumber raw
@@ -152,30 +152,30 @@ paramInt name r =
 
 -- Every `name=value` of the query, decoded, in order.
 @pub
-queryParams : (r : Request) -> Vector (String, String)
+queryParams : Request -> Vector (String, String)
 queryParams r = Url.pairs r.query
 
 -- The first query parameter called `name`.
 @pub
-queryParam : (name : String) -> (r : Request) -> Maybe String
+queryParam : String -> Request -> Maybe String
 queryParam name r = Url.lookup name (queryParams r)
 
 -- Every value of the query parameters called `name`: `?tag=a&tag=b`.
 @pub
-queryAll : (name : String) -> (r : Request) -> Vector String
+queryAll : String -> Request -> Vector String
 queryAll name r = V.map snd (V.filter (\(p : (String, String)) -> fst p == name) (queryParams r))
 
 -- --- headers -----------------------------------------------------------------
 
 -- The first header called `name`, whatever its case.
 @pub
-header : (name : String) -> (r : Request) -> Maybe String
+header : String -> Request -> Maybe String
 header name r = Http.header name r.headers
 
 -- The media type the body is said to be, in small letters and without its
 -- parameters: `application/json` of `Application/JSON; charset=utf-8`.
 @pub
-contentType : (r : Request) -> String
+contentType : Request -> String
 contentType r =
   case header "Content-Type" r of
     Just v -> S.toLower (S.trim (V.getOr "" (V.fromList (S.split ";" v)) 0))
@@ -188,15 +188,15 @@ contentType r =
 -- cookie called `s`, and so cannot stand in for one, nor for a `__Host-`
 -- cookie a browser guards.
 @pub
-cookies : (r : Request) -> Vector (String, String)
+cookies : Request -> Vector (String, String)
 cookies r = V.concatMap cookiesOf r.headers
 
-cookiesOf : (h : (String, String)) -> Vector (String, String)
+cookiesOf : (String, String) -> Vector (String, String)
 cookiesOf h
   | S.toLower (fst h) != "cookie" = V.empty
   | otherwise = V.concatMap cookieOf (V.fromList (S.split ";" (snd h)))
 
-cookieOf : (part : String) -> Vector (String, String)
+cookieOf : String -> Vector (String, String)
 cookieOf part =
   let
     p = S.trim part
@@ -206,7 +206,7 @@ cookieOf part =
     Nothing -> V.empty
 
 -- A cookie's value may be written in double quotes.
-unquote : (v : String) -> String
+unquote : String -> String
 unquote v
   | S.byteLength v >= 2 and S.startsWith "\"" v and S.endsWith "\"" v =
     S.slice v 1 (S.byteLength v - 1)
@@ -214,19 +214,19 @@ unquote v
 
 -- The first cookie called `name`.
 @pub
-cookie : (name : String) -> (r : Request) -> Maybe String
+cookie : String -> Request -> Maybe String
 cookie name r = Url.lookup name (cookies r)
 
 -- --- the body ----------------------------------------------------------------
 
 @pub
-bodyText : (r : Request) -> String
+bodyText : Request -> String
 bodyText r = bytesToString r.body
 
 -- The fields of a form sent `application/x-www-form-urlencoded`, decoded, in
 -- order. `Err` if the body is said to be something else.
 @pub
-form : (r : Request) -> Result String (Vector (String, String))
+form : Request -> Result String (Vector (String, String))
 form r =
   let
     t = contentType r
@@ -237,7 +237,7 @@ form r =
 -- The first field of the form called `name`; `Nothing` too if the body is
 -- not a form.
 @pub
-formField : (name : String) -> (r : Request) -> Maybe String
+formField : String -> Request -> Maybe String
 formField name r =
   case form r of
     Ok fields -> Url.lookup name fields
@@ -248,7 +248,7 @@ formField name r =
 -- `jsonDepth` arrays and objects, or where it stops being JSON. A type ending
 -- `+json` is JSON too.
 @pub
-jsonBody : (r : Request) -> Result String Json
+jsonBody : Request -> Result String Json
 jsonBody r = jsonBodyWithin jsonDepth r
 
 -- How deep `jsonBody` lets arrays and objects nest.
@@ -260,7 +260,7 @@ jsonDepth = 512
 -- by a scan of the bytes before anything is parsed, so a body of a million
 -- `[` costs a scan, and is refused.
 @pub
-jsonBodyWithin : (most : Int) -> (r : Request) -> Result String Json
+jsonBodyWithin : Int -> Request -> Result String Json
 jsonBodyWithin most r
   | t != "application/json" and not (S.endsWith "+json" t) =
     Err ("expected JSON (Content-Type: application/json), not `" ++ shown t ++ "`")
@@ -277,14 +277,7 @@ jsonBodyWithin most r
 -- The deepest `b` nests arrays and objects, outside strings, from `i`, or
 -- something over `most` as soon as it is known to be.
 @terminating
-nesting
-   : (b : Array UInt8)
-  -> (i : Int)
-  -> (depth : Int)
-  -> (deepest : Int)
-  -> (inString : Bool)
-  -> (most : Int)
-  -> Int
+nesting : Array UInt8 -> Int -> Int -> Int -> Bool -> Int -> Int
 nesting b i depth deepest inString most
   | i >= bytesLength b or deepest > most = deepest
   | otherwise =
@@ -302,7 +295,7 @@ nesting b i depth deepest inString most
             then nesting b (i + 1) (depth - 1) deepest False most
             else nesting b (i + 1) depth deepest False most
 
-shown : (t : String) -> String
+shown : String -> String
 shown t
   | S.isEmpty t = "nothing"
   | otherwise = t

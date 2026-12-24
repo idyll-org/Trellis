@@ -50,9 +50,9 @@ effect Store (n : Type) where
 
 -- `h`, its `Store` answered from `db`, each operation one transaction.
 withStore
-   : (db : TVar Db)
-  -> (h : (r : Request) -> Response ! {Store Note, Thread, Div | e})
-  -> (req : Request)
+   : TVar Db
+  -> (Request -> Response ! {Store Note, Thread, Div | e})
+  -> Request
   -> Response ! {Thread, Div | e}
 withStore db h req =
   handle h req with
@@ -63,7 +63,7 @@ withStore db h req =
       k (atomically (\(v : ()) -> V.find (\(n : Note) -> n.noteId == id) (Db.notes (readTVar db))))
     removeNote id k -> k (atomically (\(v : ()) -> removing db id))
 
-adding : (db : TVar Db) -> (words : String) -> Note ! Stm
+adding : TVar Db -> String -> Note ! Stm
 adding db words =
   let
     d = readTVar db
@@ -71,7 +71,7 @@ adding db words =
     u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
   in note
 
-removing : (db : TVar Db) -> (id : Int) -> Bool ! Stm
+removing : TVar Db -> Int -> Bool ! Stm
 removing db id =
   let
     d = readTVar db
@@ -81,13 +81,13 @@ removing db id =
 
 -- --- the handlers --------------------------------------------------------------
 
-noteJson : (n : Note) -> Json
+noteJson : Note -> Json
 noteJson n = J.jObject (V.fromList #[("id", J.jInt n.noteId), ("text", J.jString n.words)])
 
-list : (r : Request) -> Response ! {Store Note | e}
+list : Request -> Response ! {Store Note | e}
 list r = json 200 (J.jArray (V.map noteJson (allNotes ())))
 
-create : (r : Request) -> Response ! {Store Note, Halt Response | e}
+create : Request -> Response ! {Store Note, Halt Response | e}
 create r =
   let
     body = needOk (\(why : String) -> jsonError 400 why) (jsonBody r)
@@ -99,7 +99,7 @@ create r =
       note = addNote words
     in setHeader "Location" ("/api/notes/" ++ showInt note.noteId) (json 201 (noteJson note))
 
-one : (r : Request) -> Response ! {Store Note, Halt Response | e}
+one : Request -> Response ! {Store Note, Halt Response | e}
 one r =
   let
     id = need (jsonError 400 "no id") (paramInt "id" r)
@@ -107,7 +107,7 @@ one r =
     Just n -> json 200 (noteJson n)
     Nothing -> jsonError 404 ("no note " ++ showInt id)
 
-remove : (r : Request) -> Response ! {Store Note, Halt Response | e}
+remove : Request -> Response ! {Store Note, Halt Response | e}
 remove r =
   let
     id = need (jsonError 400 "no id") (paramInt "id" r)
@@ -117,19 +117,19 @@ remove r =
 
 -- `h`, each request counted in `hits`.
 counting
-   : (hits : TVar Int)
-  -> (h : (r : Request) -> Response ! {Thread, Div | e})
-  -> (req : Request)
+   : TVar Int
+  -> (Request -> Response ! {Thread, Div | e})
+  -> Request
   -> Response ! {Thread, Div | e}
 counting hits h req = let u = atomically (\(v : ()) -> writeTVar hits (readTVar hits + 1)) in h req
 
-stats : (hits : TVar Int) -> (r : Request) -> Response ! {Thread, Div | e}
+stats : TVar Int -> Request -> Response ! {Thread, Div | e}
 stats hits r = json 200 (J.jObject (V.singleton ("requests", J.jInt (readTVarIO hits))))
 
 -- --- the application -----------------------------------------------------------
 
 -- Everything but the server: what the tests below call without a socket.
-app : (db : TVar Db) -> (hits : TVar Int) -> (public : String) -> (req : Request) -> Response ! Eff
+app : TVar Db -> TVar Int -> String -> Request -> Response ! Eff
 app db hits public req =
   let
     routes =
@@ -157,10 +157,10 @@ main u =
 
 -- --- tests ---------------------------------------------------------------------
 
-call : (h : (r : Request) -> Response ! Eff) -> (r : Request) -> (Int, String) ! Eff
+call : (Request -> Response ! Eff) -> Request -> (Int, String) ! Eff
 call h r = let resp = Log.silenced (\(v : ()) -> h r) in (responseStatus resp, responseText resp)
 
-posting : (body : String) -> Request
+posting : String -> Request
 posting body =
   withBody body (withRequestHeader "Content-Type" "application/json" (request "POST" "/api/notes"))
 

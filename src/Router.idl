@@ -54,12 +54,12 @@ data Outcome = Missed | Refused (Vector String) | Answered Response
 -- matched, which `router` and `group` give it.
 @pub
 Route : Effect -> Type
-Route e = (req : Request) -> (segs : Vector String) -> Outcome ! e
+Route e = Request -> Vector String -> Outcome ! e
 
 -- A pattern's segment.
 data Piece = Word String | Capture String | IntCapture String | Rest String
 
-pieceOf : (s : String) -> Piece
+pieceOf : String -> Piece
 pieceOf s
   | S.startsWith ":" s =
     if S.endsWith ":int" s and S.byteLength s > 5
@@ -68,7 +68,7 @@ pieceOf s
   | S.startsWith "*" s = Piece.Rest (if s == "*" then "*" else S.drop s 1)
   | otherwise = Piece.Word (Url.decodeSegment s)
 
-piecesOf : (pattern : String) -> Vector Piece
+piecesOf : String -> Vector Piece
 piecesOf pattern = V.map pieceOf (Url.segments pattern)
 
 -- A capture: its name, its value decoded, and its value as sent.
@@ -78,12 +78,12 @@ record Got = { gotName : String, gotValue : String, gotRaw : String }
 -- unless `prefix`, when a pattern may fit the start of the path.
 @terminating
 fit
-   : (pieces : Vector Piece)
-  -> (segs : Vector String)
-  -> (i : Int)
-  -> (j : Int)
-  -> (got : Vector Got)
-  -> (prefix : Bool)
+   : Vector Piece
+  -> Vector String
+  -> Int
+  -> Int
+  -> Vector Got
+  -> Bool
   -> Maybe (Vector Got, Vector String)
 fit pieces segs i j got prefix
   | i >= V.len pieces = if j >= V.len segs or prefix then Just (got, V.drop segs j) else Nothing
@@ -123,14 +123,14 @@ fit pieces segs i j got prefix
                 else Nothing
             Piece.Rest other -> Nothing
 
-decodedOf : (g : Got) -> (String, String)
+decodedOf : Got -> (String, String)
 decodedOf g = (g.gotName, g.gotValue)
 
-rawOf : (g : Got) -> (String, String)
+rawOf : Got -> (String, String)
 rawOf g = (g.gotName, g.gotRaw)
 
 -- `req` with the captures `got`, decoded and as sent, after those it has.
-withGot : (got : Vector Got) -> (req : Request) -> Request
+withGot : Vector Got -> Request -> Request
 withGot got req =
   withRawCaptures (V.append (rawCaptures req) (V.map rawOf got)) (withCaptures (V.append (captures req) (V.map decodedOf got)) req)
 
@@ -139,19 +139,15 @@ withGot got req =
 -- A route for requests of `method` whose path fits `pattern`. `get`, `post`
 -- and the rest are this with the method named.
 @pub
-route
-   : (method : String)
-  -> (pattern : String)
-  -> (h : (r : Request) -> Response ! {Halt Response | e})
-  -> Route e
+route : String -> String -> (Request -> Response ! {Halt Response | e}) -> Route e
 route method pattern h = routeBy method (piecesOf pattern) h
 
 routeBy
-   : (method : String)
-  -> (pieces : Vector Piece)
-  -> (h : (r : Request) -> Response ! {Halt Response | e})
-  -> (req : Request)
-  -> (segs : Vector String)
+   : String
+  -> Vector Piece
+  -> (Request -> Response ! {Halt Response | e})
+  -> Request
+  -> Vector String
   -> Outcome ! e
 routeBy method pieces h req segs =
   case fit pieces segs 0 0 V.empty False of
@@ -168,39 +164,39 @@ routeBy method pieces h req segs =
             else Outcome.Refused (V.singleton method)
 
 @pub
-get : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+get : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 get pattern h = route "GET" pattern h
 
 @pub
-post : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+post : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 post pattern h = route "POST" pattern h
 
 @pub
-put : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+put : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 put pattern h = route "PUT" pattern h
 
 @pub
-patch : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+patch : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 patch pattern h = route "PATCH" pattern h
 
 @pub
-delete : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+delete : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 delete pattern h = route "DELETE" pattern h
 
 @pub
-options : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+options : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 options pattern h = route "OPTIONS" pattern h
 
 -- A route for any method.
 @pub
-anyMethod : (pattern : String) -> (h : (r : Request) -> Response ! {Halt Response | e}) -> Route e
+anyMethod : String -> (Request -> Response ! {Halt Response | e}) -> Route e
 anyMethod pattern h = anyBy (piecesOf pattern) h
 
 anyBy
-   : (pieces : Vector Piece)
-  -> (h : (r : Request) -> Response ! {Halt Response | e})
-  -> (req : Request)
-  -> (segs : Vector String)
+   : Vector Piece
+  -> (Request -> Response ! {Halt Response | e})
+  -> Request
+  -> Vector String
   -> Outcome ! e
 anyBy pieces h req segs =
   case fit pieces segs 0 0 V.empty False of
@@ -210,15 +206,10 @@ anyBy pieces h req segs =
 -- `routes` under `prefix`: `group "/api" (V.fromList #[get "/health" h])`
 -- answers `GET /api/health`. The prefix may capture, as a pattern does.
 @pub
-group : (prefix : String) -> (routes : Vector (Route e)) -> Route e
+group : String -> Vector (Route e) -> Route e
 group prefix routes = groupBy (piecesOf prefix) routes
 
-groupBy
-   : (pieces : Vector Piece)
-  -> (routes : Vector (Route e))
-  -> (req : Request)
-  -> (segs : Vector String)
-  -> Outcome ! e
+groupBy : Vector Piece -> Vector (Route e) -> Request -> Vector String -> Outcome ! e
 groupBy pieces routes req segs =
   case fit pieces segs 0 0 V.empty True of
     Nothing -> Outcome.Missed
@@ -227,13 +218,7 @@ groupBy pieces routes req segs =
 -- The first of `routes` to answer; else the methods any refused for, if any
 -- did; else missed. A route after the one that answers is not tried.
 @terminating
-firstOf
-   : (routes : Vector (Route e))
-  -> (req : Request)
-  -> (segs : Vector String)
-  -> (i : Int)
-  -> (allowed : Vector String)
-  -> Outcome ! e
+firstOf : Vector (Route e) -> Request -> Vector String -> Int -> Vector String -> Outcome ! e
 firstOf routes req segs i allowed =
   case V.get routes i of
     Nothing -> if V.isEmpty allowed then Outcome.Missed else Outcome.Refused allowed
@@ -248,19 +233,15 @@ firstOf routes req segs i allowed =
 -- A handler answering by `routes`: `404` where none fits, `405` where one
 -- fits but not for this method.
 @pub
-router : (routes : Vector (Route e)) -> (req : Request) -> Response ! e
+router : Vector (Route e) -> Request -> Response ! e
 router routes req = routerOr notFound routes req
 
-notFound : (req : Request) -> Response
+notFound : Request -> Response
 notFound req = text 404 "not found\n"
 
 -- The same, with `notFound` answering what no route fits.
 @pub
-routerOr
-   : (otherwise : (r : Request) -> Response ! e)
-  -> (routes : Vector (Route e))
-  -> (req : Request)
-  -> Response ! e
+routerOr : (Request -> Response ! e) -> Vector (Route e) -> Request -> Response ! e
 routerOr otherwise routes req =
   case firstOf routes req (Url.segments (requestPath req)) 0 V.empty of
     Outcome.Answered resp -> resp
@@ -268,10 +249,10 @@ routerOr otherwise routes req =
     Outcome.Missed -> otherwise req
 
 -- The methods, each once, in order.
-allowHeader : (ms : Vector String) -> String
+allowHeader : Vector String -> String
 allowHeader ms = S.join ", " (L.foldl addOnce Nil (sortBy S.compare (V.toList ms)))
 
-addOnce : (acc : List String) -> (m : String) -> List String
+addOnce : List String -> String -> List String
 addOnce acc m
   | L.any (\(x : String) -> x == m) acc = acc
   | otherwise = L.append acc (m :: Nil)

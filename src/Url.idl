@@ -19,11 +19,11 @@ use Std.Tuple (fst, snd)
 
 -- Whether `keep` holds of every byte of `t`.
 @pub(pkg)
-allBytes : (keep : (n : Int) -> Bool) -> (t : String) -> Bool
+allBytes : (Int -> Bool) -> String -> Bool
 allBytes keep t = allBytesFrom keep t 0
 
 @terminating
-allBytesFrom : (keep : (n : Int) -> Bool) -> (t : String) -> (i : Int) -> Bool
+allBytesFrom : (Int -> Bool) -> String -> Int -> Bool
 allBytesFrom keep t i
   | i >= S.byteLength t = True
   | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
@@ -31,18 +31,18 @@ allBytesFrom keep t i
 
 -- Whether `keep` holds of any byte of `t`.
 @pub(pkg)
-anyByte : (keep : (n : Int) -> Bool) -> (t : String) -> Bool
+anyByte : (Int -> Bool) -> String -> Bool
 anyByte keep t = not (allBytes (\(n : Int) -> not (keep n)) t)
 
 -- A digit, `0` to `9`.
 @pub(pkg)
-digitByte : (n : Int) -> Bool
+digitByte : Int -> Bool
 digitByte n = n >= 48 and n <= 57
 
 -- A byte a token -- a method, a header's name -- may hold: letters, digits
 -- and ``!#$%&'*+-.^_`|~``.
 @pub(pkg)
-tokenByte : (n : Int) -> Bool
+tokenByte : Int -> Bool
 tokenByte n =
   (n >= 48 and n <= 57)
     or (n >= 65 and n <= 90)
@@ -59,12 +59,12 @@ tokenByte n =
 
 -- A token: not empty, and every byte a token's.
 @pub(pkg)
-isToken : (name : String) -> Bool
+isToken : String -> Bool
 isToken name = not (S.isEmpty name) and allBytes tokenByte name
 
 -- The byte of `b` at `i`, as a number; 0 past its end.
 @pub(pkg)
-byteAt : (b : Array UInt8) -> (i : Int) -> Int
+byteAt : Array UInt8 -> Int -> Int
 byteAt b i = toInt (bytesGetOr (toUInt8 0) b i)
 
 -- --- decoding ----------------------------------------------------------------
@@ -73,31 +73,25 @@ byteAt b i = toInt (bytesGetOr (toUInt8 0) b i)
 -- one pass, into an array written in place: a long body of escapes costs what
 -- it is long, not its square.
 @pub
-decode : (plus : Bool) -> (s : String) -> String
+decode : Bool -> String -> String
 decode plus s = bytesToString (decodeBytes (stringToBytes s) plus)
 
 -- A path segment, decoded: `+` stays `+` there.
 @pub
-decodeSegment : (s : String) -> String
+decodeSegment : String -> String
 decodeSegment s = decode False s
 
 -- A query or form value, decoded: `+` is a space there.
 @pub
-decodeQuery : (s : String) -> String
+decodeQuery : String -> String
 decodeQuery s = decode True s
 
-decodeBytes : (b : Array UInt8) -> (plus : Bool) -> Array UInt8
+decodeBytes : Array UInt8 -> Bool -> Array UInt8
 decodeBytes b plus = decodeInto b plus 0 0 (St.newArray (bytesLength b) (toUInt8 0))
 
 -- Decode `b` from `i` into `out` from `j`; then `out`, as long as it came to.
 @terminating
-decodeInto
-   : (b : Array UInt8)
-  -> (plus : Bool)
-  -> (i : Int)
-  -> (j : Int)
-  -> (out : StArray UInt8)
-  -> Array UInt8
+decodeInto : Array UInt8 -> Bool -> Int -> Int -> StArray UInt8 -> Array UInt8
 decodeInto b plus i j out
   | i >= bytesLength b = finish out j
   | otherwise =
@@ -106,7 +100,7 @@ decodeInto b plus i j out
     in decodeInto b plus (i + snd step) (j + 1) (St.set out j (toUInt8 (fst step)))
 
 -- The byte that `b` at `i` decodes to, and how many bytes it took.
-decodedAt : (b : Array UInt8) -> (plus : Bool) -> (i : Int) -> (Int, Int)
+decodedAt : Array UInt8 -> Bool -> Int -> (Int, Int)
 decodedAt b plus i =
   let
     c = byteAt b i
@@ -115,12 +109,12 @@ decodedAt b plus i =
   in if lo >= 0 then (hi * 16 + lo, 3) else (if plus and c == 43 then 32 else c, 1)
 
 -- The first `n` bytes written to `out`.
-finish : (out : StArray UInt8) -> (n : Int) -> Array UInt8
+finish : StArray UInt8 -> Int -> Array UInt8
 finish out n = let whole = St.freeze out in bytesSlice whole 0 n
 
 -- What a hexadecimal digit is worth, or -1.
 @pub(pkg)
-hexValue : (n : Int) -> Int
+hexValue : Int -> Int
 hexValue n
   | n >= 48 and n <= 57 = n - 48
   | n >= 65 and n <= 70 = n - 55
@@ -132,25 +126,19 @@ hexValue n
 -- `s` with every byte but the unreserved ones -- letters, digits and
 -- `- . _ ~` -- written as `%XX`. What `decode` reads back to `s`.
 @pub
-encode : (s : String) -> String
+encode : String -> String
 encode s = escapeExcept unreserved s
 
 -- `s` with every byte `keep` says no to written as `%XX`.
 @pub(pkg)
-escapeExcept : (keep : (n : Int) -> Bool) -> (s : String) -> String
+escapeExcept : (Int -> Bool) -> String -> String
 escapeExcept keep s =
   let
     b = stringToBytes s
   in bytesToString (encodeInto keep b 0 0 (St.newArray (3 * bytesLength b) (toUInt8 0)))
 
 @terminating
-encodeInto
-   : (keep : (n : Int) -> Bool)
-  -> (b : Array UInt8)
-  -> (i : Int)
-  -> (j : Int)
-  -> (out : StArray UInt8)
-  -> Array UInt8
+encodeInto : (Int -> Bool) -> Array UInt8 -> Int -> Int -> StArray UInt8 -> Array UInt8
 encodeInto keep b i j out
   | i >= bytesLength b = finish out j
   | otherwise =
@@ -161,14 +149,14 @@ encodeInto keep b i j out
       else encodeInto keep b (i + 1) (j + 3) (escaped out j n)
 
 -- `out` with `%XX` for `n` at `j`.
-escaped : (out : StArray UInt8) -> (j : Int) -> (n : Int) -> StArray UInt8
+escaped : StArray UInt8 -> Int -> Int -> StArray UInt8
 escaped out j n =
   let
     o1 = St.set out j (toUInt8 37)
     o2 = St.set o1 (j + 1) (hexDigit (n / 16))
   in St.set o2 (j + 2) (hexDigit (n % 16))
 
-unreserved : (n : Int) -> Bool
+unreserved : Int -> Bool
 unreserved n =
   (n >= 48 and n <= 57)
     or (n >= 65 and n <= 90)
@@ -178,7 +166,7 @@ unreserved n =
     or n == 95
     or n == 126
 
-hexDigit : (n : Int) -> UInt8
+hexDigit : Int -> UInt8
 hexDigit n = toUInt8 (stringByteAt "0123456789ABCDEF" n)
 
 -- --- pairs -------------------------------------------------------------------
@@ -186,10 +174,10 @@ hexDigit n = toUInt8 (stringByteAt "0123456789ABCDEF" n)
 -- `a=1&b=x+y&c` as `[("a", "1"), ("b", "x y"), ("c", "")]`: what a query
 -- string or a form body says, decoded, in order, repeats and all.
 @pub
-pairs : (s : String) -> Vector (String, String)
+pairs : String -> Vector (String, String)
 pairs s = V.concatMap pairOf (V.fromList (S.split "&" s))
 
-pairOf : (part : String) -> Vector (String, String)
+pairOf : String -> Vector (String, String)
 pairOf part
   | S.isEmpty part = V.empty
   | otherwise =
@@ -199,7 +187,7 @@ pairOf part
 
 -- The value of the first pair named `name`.
 @pub
-lookup : (name : String) -> (ps : Vector (String, String)) -> Maybe String
+lookup : String -> Vector (String, String) -> Maybe String
 lookup name ps =
   case V.find (\(p : (String, String)) -> fst p == name) ps of
     Just p -> Just (snd p)
@@ -210,7 +198,7 @@ lookup name ps =
 -- A path's segments, undecoded: `/` is none, `/a/b` is `["a", "b"]`, and a
 -- trailing slash is an empty last segment, `/a/` being `["a", ""]`.
 @pub
-segments : (path : String) -> Vector String
+segments : String -> Vector String
 segments path =
   let
     p = if S.startsWith "/" path then S.drop path 1 else path
@@ -223,7 +211,7 @@ segments path =
 -- most eighteen digits, so that it fits an `Int`. A route's `:name:int`
 -- checks a segment as it was sent, so `%31` is not `1` there.
 @pub
-wholeNumber : (s : String) -> Maybe Int
+wholeNumber : String -> Maybe Int
 wholeNumber s =
   let
     digits = if S.startsWith "-" s then S.drop s 1 else s
