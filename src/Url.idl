@@ -95,17 +95,15 @@ decodeInto : Array UInt8 -> Bool -> Int -> Int -> StArray UInt8 -> Array UInt8
 decodeInto b plus i j out
   | i >= bytesLength b = finish out j
   | otherwise =
-    let
-      step = decodedAt b plus i
+    let step = decodedAt b plus i
     in decodeInto b plus (i + snd step) (j + 1) (St.set out j (toUInt8 (fst step)))
 
 -- The byte that `b` at `i` decodes to, and how many bytes it took.
 decodedAt : Array UInt8 -> Bool -> Int -> (Int, Int)
 decodedAt b plus i =
-  let
-    c = byteAt b i
-    hi = if c == 37 and i + 2 < bytesLength b then hexValue (byteAt b (i + 1)) else 0 - 1
-    lo = if hi >= 0 then hexValue (byteAt b (i + 2)) else 0 - 1
+  let c = byteAt b i
+      hi = if c == 37 and i + 2 < bytesLength b then hexValue (byteAt b (i + 1)) else 0 - 1
+      lo = if hi >= 0 then hexValue (byteAt b (i + 2)) else 0 - 1
   in if lo >= 0 then (hi * 16 + lo, 3) else (if plus and c == 43 then 32 else c, 1)
 
 -- The first `n` bytes written to `out`.
@@ -133,8 +131,7 @@ encode s = escapeExcept unreserved s
 @pub(pkg)
 escapeExcept : (Int -> Bool) -> String -> String
 escapeExcept keep s =
-  let
-    b = stringToBytes s
+  let b = stringToBytes s
   in bytesToString (encodeInto keep b 0 0 (St.newArray (3 * bytesLength b) (toUInt8 0)))
 
 @terminating
@@ -142,8 +139,7 @@ encodeInto : (Int -> Bool) -> Array UInt8 -> Int -> Int -> StArray UInt8 -> Arra
 encodeInto keep b i j out
   | i >= bytesLength b = finish out j
   | otherwise =
-    let
-      n = byteAt b i
+    let n = byteAt b i
     in if keep n
       then encodeInto keep b (i + 1) (j + 1) (St.set out j (toUInt8 n))
       else encodeInto keep b (i + 1) (j + 3) (escaped out j n)
@@ -151,9 +147,8 @@ encodeInto keep b i j out
 -- `out` with `%XX` for `n` at `j`.
 escaped : StArray UInt8 -> Int -> Int -> StArray UInt8
 escaped out j n =
-  let
-    o1 = St.set out j (toUInt8 37)
-    o2 = St.set o1 (j + 1) (hexDigit (n / 16))
+  let o1 = St.set out j (toUInt8 37)
+      o2 = St.set o1 (j + 1) (hexDigit (n / 16))
   in St.set o2 (j + 2) (hexDigit (n % 16))
 
 unreserved : Int -> Bool
@@ -200,8 +195,7 @@ lookup name ps =
 @pub
 segments : String -> Vector String
 segments path =
-  let
-    p = if S.startsWith "/" path then S.drop path 1 else path
+  let p = if S.startsWith "/" path then S.drop path 1 else path
   in if S.isEmpty p then V.empty else V.fromList (S.split "/" p)
 
 -- --- numbers -----------------------------------------------------------------
@@ -213,8 +207,7 @@ segments path =
 @pub
 wholeNumber : String -> Maybe Int
 wholeNumber s =
-  let
-    digits = if S.startsWith "-" s then S.drop s 1 else s
+  let digits = if S.startsWith "-" s then S.drop s 1 else s
   in if S.isEmpty digits
     or S.byteLength digits > 18
     or not (allBytes digitByte digits)

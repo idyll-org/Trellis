@@ -67,55 +67,50 @@ answer method target = let r = app (request method target) in (responseStatus r,
 @test
 aRouteAnswersWithItsCaptures : () -> () ! Test
 aRouteAnswersWithItsCaptures u =
-  let
-    a = assertEq (answer "GET" "/") (200, "home GET []") "the root"
-    b = assertEq (answer "GET" "/users/42") (200, "user GET [(\"id\", \"42\")]") "a number"
-    c = assertEq (answer "POST" "/users") (201, "made") "another method"
+  let a = assertEq (answer "GET" "/") (200, "home GET []") "the root"
+      b = assertEq (answer "GET" "/users/42") (200, "user GET [(\"id\", \"42\")]") "a number"
+      c = assertEq (answer "POST" "/users") (201, "made") "another method"
   in assertEq (answer "GET" "/hello%20world") (200, "spaced GET []") "a word is matched decoded"
 
 @test
 aNumberCaptureTakesOnlyANumberWrittenOneWay : () -> () ! Test
 aNumberCaptureTakesOnlyANumberWrittenOneWay u =
-  let
-    a = assertEq (fst (answer "GET" "/users/abc")) 404 "a word"
-    b = assertEq (fst (answer "GET" "/users/-3")) 200 "a negative number"
-    c = assertEq (fst (answer "GET" "/users/0")) 200 "zero"
-    refused =
-      L.filter (\(t : String) -> fst (answer "GET" ("/users/" ++ t)) != 404) #[
-        "007",
-        "-0",
-        "%31",
-        "+1",
-        "1.0",
-        "",
-        "99999999999999999999",
-        "1%00"
-      ]
+  let a = assertEq (fst (answer "GET" "/users/abc")) 404 "a word"
+      b = assertEq (fst (answer "GET" "/users/-3")) 200 "a negative number"
+      c = assertEq (fst (answer "GET" "/users/0")) 200 "zero"
+      refused =
+        L.filter (\(t : String) -> fst (answer "GET" ("/users/" ++ t)) != 404) #[
+          "007",
+          "-0",
+          "%31",
+          "+1",
+          "1.0",
+          "",
+          "99999999999999999999",
+          "1%00"
+        ]
   in assertEq refused Nil "each one 404"
 
 @test
 aCaptureIsNeverEmpty : () -> () ! Test
 aCaptureIsNeverEmpty u =
-  let
-    r = router (vec #[get "/a/:x/b" (echo "x")])
-    a = assertEq (responseStatus (r (request "GET" "/a//b"))) 404 "an empty segment"
+  let r = router (vec #[get "/a/:x/b" (echo "x")])
+      a = assertEq (responseStatus (r (request "GET" "/a//b"))) 404 "an empty segment"
   in assertEq (responseStatus (r (request "GET" "/a/1/b"))) 200 "a segment"
 
 @test
 aWildcardTakesTheRestDecoded : () -> () ! Test
 aWildcardTakesTheRestDecoded u =
-  let
-    a = assertEq (answer "GET" "/files/a/b%2Fc") (200, "file GET [(\"*\", \"a/b/c\")]") "many"
+  let a = assertEq (answer "GET" "/files/a/b%2Fc") (200, "file GET [(\"*\", \"a/b/c\")]") "many"
   in assertEq (answer "GET" "/files") (200, "file GET [(\"*\", \"\")]") "none"
 
 @test
 aGroupPrefixesItsRoutesAndCaptures : () -> () ! Test
 aGroupPrefixesItsRoutesAndCaptures u =
-  let
-    a =
-      assertEq (answer "GET" "/api/v2/health") (200, "health GET [(\"version\", \"v2\")]") "the prefix's capture"
-    b =
-      assertEq (answer "DELETE" "/api/v2/items/x%20y") (200, "drop DELETE [(\"version\", \"v2\"), (\"name\", \"x y\")]") "both"
+  let a =
+        assertEq (answer "GET" "/api/v2/health") (200, "health GET [(\"version\", \"v2\")]") "the prefix's capture"
+      b =
+        assertEq (answer "DELETE" "/api/v2/items/x%20y") (200, "drop DELETE [(\"version\", \"v2\"), (\"name\", \"x y\")]") "both"
   in assertEq (fst (answer "GET" "/api/v2")) 404 "the prefix alone"
 
 custom404 : Request -> Response
@@ -124,38 +119,34 @@ custom404 r = text 404 "custom\n"
 @test
 noRouteIs404AndATrailingSlashIsNotNothing : () -> () ! Test
 noRouteIs404AndATrailingSlashIsNotNothing u =
-  let
-    a = assertEq (answer "GET" "/nowhere") (404, "not found\n") "nowhere"
-    b = assertEq (fst (answer "GET" "/users/1/")) 404 "a trailing slash"
-    custom = routerOr custom404 (vec #[get "/" (echo "home")])
+  let a = assertEq (answer "GET" "/nowhere") (404, "not found\n") "nowhere"
+      b = assertEq (fst (answer "GET" "/users/1/")) 404 "a trailing slash"
+      custom = routerOr custom404 (vec #[get "/" (echo "home")])
   in assertEq (responseText (custom (request "GET" "/x"))) "custom\n" "a router's own 404"
 
 @test
 aPathWithoutTheMethodIs405WithAllow : () -> () ! Test
 aPathWithoutTheMethodIs405WithAllow u =
-  let
-    r = app (request "DELETE" "/users/7")
-    a = assertEq (responseStatus r) 405 "405"
-    b = assertEq (responseHeader "Allow" r) (Just "GET, HEAD, PUT") "the methods there are"
-    p = app (request "GET" "/users")
+  let r = app (request "DELETE" "/users/7")
+      a = assertEq (responseStatus r) 405 "405"
+      b = assertEq (responseHeader "Allow" r) (Just "GET, HEAD, PUT") "the methods there are"
+      p = app (request "GET" "/users")
   in assertEq (responseStatus p, responseHeader "Allow" p) (405, Just "POST") "only POST"
 
 -- The server drops the body, and says its length: see `Tests.Server`.
 @test
 headIsAnsweredByTheGetRoute : () -> () ! Test
 headIsAnsweredByTheGetRoute u =
-  let
-    h = app (request "HEAD" "/plain")
-    a = assertEq (responseStatus h, responseText h) (200, "twelve bytes") "answered"
-    p = app (request "HEAD" "/users")
+  let h = app (request "HEAD" "/plain")
+      a = assertEq (responseStatus h, responseText h) (200, "twelve bytes") "answered"
+      p = app (request "HEAD" "/users")
   in assertEq (responseStatus p, responseHeader "Allow" p) (405, Just "POST") "not for a POST route"
 
 @test
 aHandlerCanStopEarly : () -> () ! Test
 aHandlerCanStopEarly u =
-  let
-    a = assertEq (answer "GET" "/need") (400, "say n\n") "missing"
-    b = assertEq (answer "GET" "/need?n=5") (200, "5") "there"
+  let a = assertEq (answer "GET" "/need") (400, "say n\n") "missing"
+      b = assertEq (answer "GET" "/need?n=5") (200, "5") "there"
   in assertEq (answer "GET" "/stop") (418, "short\n") "stopped"
 
 first : Request -> Response
@@ -167,8 +158,7 @@ second r = throw "the second ran"
 @test
 aRouteAfterTheOneThatAnswersIsNotRun : () -> () ! Test
 aRouteAfterTheOneThatAnswersIsNotRun u =
-  let
-    routes = router (vec #[get "/x" first, get "/x" second])
+  let routes = router (vec #[get "/x" first, get "/x" second])
   in assertEq (M.map responseText (resultMaybe (toResult (\(v : ()) ->
     routes (request "GET" "/x"))))) (Just "first") "first"
 
@@ -187,7 +177,6 @@ shownInt q =
 @test
 theRouterRecordsCapturesAsSent : () -> () ! Test
 theRouterRecordsCapturesAsSent u =
-  let
-    r = router (vec #[get "/n/:id" shownInt])
-    a = assertEq (responseText (r (request "GET" "/n/12"))) "Just(12)" "digits"
+  let r = router (vec #[get "/n/:id" shownInt])
+      a = assertEq (responseText (r (request "GET" "/n/12"))) "Just(12)" "digits"
   in assertEq (responseText (r (request "GET" "/n/%31%32"))) "None" "escaped digits"
