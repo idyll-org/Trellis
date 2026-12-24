@@ -1,0 +1,102 @@
+# Publish a version of this package as a GitHub release under its tag,
+# `vX.Y.Z`. The tag is what a dependent's Idyll.toml resolves a version to:
+#
+#     [dependencies]
+#     Name = { git = "https://github.com/idyll-org/Name", version = "0.2" }
+#
+# takes the newest `v0.2.*` tag. A package has nothing to build, so the
+# release is the tag, its source, and GitHub's list of the pull requests
+# merged since the version before.
+#
+# Two ways to start it, as with every idyll-org repository:
+#
+# - `cut-release.yml`, by hand or by an agent once Chris has said yes:
+#   `gh workflow run cut-release.yml -f version=0.2.1`. It checks, waits for
+#   `ci`, makes the tag and starts this on it with `channel: stable`.
+# - pushing the tag by hand, as Meadow's versions were:
+#   `git tag v0.2.1 && git push origin v0.2.1`.
+#
+# Set the version in Idyll.toml in a pull request first, and cut it once that
+# has merged. Nothing is published until .github/release/checks.sh passes:
+# the tag is Idyll.toml's version, its commit is on `main` and `ci` passed on
+# it (waited for if still running), and no release of it is there already.
+# A version with a pre-release part (`0.3.0-beta.1`) is published as a
+# pre-release. A manual run on a branch, or without `channel: stable`,
+# publishes nothing.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "`stable`, on a version's tag, publishes it; anything else publishes nothing"
+        type: string
+        default: none
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.channel == 'stable')
+    runs-on: ubuntu-latest
+    # The checks wait for `ci` for up to about five and a half hours.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      name: ${{ steps.check.outputs.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: check
+        name: Checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: bash .github/release/checks.sh tagged "$TAG"
+
+  # The one job that writes: the release.
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.checks.outputs.version }}
+          NAME: ${{ needs.checks.outputs.name }}
+        run: |
+          case "$VERSION" in
+            *-*) which=--prerelease ;;
+            *) which=--latest ;;
+          esac
+          cat > notes.md <<NOTES
+          $NAME $VERSION. To depend on it, in an Idyll package's \`Idyll.toml\`:
+
+          \`\`\`toml
+          [dependencies]
+          $NAME = { git = "https://github.com/$GITHUB_REPOSITORY", version = "$VERSION" }
+          \`\`\`
+          NOTES
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            "$which" \
+            --title "$NAME $VERSION" \
+            --notes-file notes.md \
+            --generate-notes
