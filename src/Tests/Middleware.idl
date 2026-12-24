@@ -19,12 +19,11 @@ secret r = throw "the password is hunter2"
 @test
 whatIsThrownIsA500ThatSaysNothingOfIt : () -> () ! Test
 whatIsThrownIsA500ThatSaysNothingOfIt u =
-  let
-    h = recover secret
-    got = Log.captured (\(v : ()) -> h (request "GET" "/secret"))
-    resp = fst got
-    a = assertEq (responseStatus resp, responseText resp) (500, "internal server error\n") "500"
-    b = refuteThat (S.contains "hunter2" (responseText resp)) "not sent"
+  let h = recover secret
+      got = Log.captured (\(v : ()) -> h (request "GET" "/secret"))
+      resp = fst got
+      a = assertEq (responseStatus resp, responseText resp) (500, "internal server error\n") "500"
+      b = refuteThat (S.contains "hunter2" (responseText resp)) "not sent"
   in assert (L.any (\(l : (Log.Level, String)) ->
     S.contains "hunter2" (snd l)) (snd got)) "but logged"
 
@@ -34,8 +33,7 @@ fine r = text 200 "fine"
 @test
 aHandlerThatDoesNotThrowIsAnsweredAsItWas : () -> () ! Test
 aHandlerThatDoesNotThrowIsAnsweredAsItWas u =
-  let
-    h = recover fine
+  let h = recover fine
   in assertEq (responseText (Log.silenced (\(v : ()) -> h (request "GET" "/")))) "fine" "fine"
 
 divide : Request -> Response
@@ -44,12 +42,11 @@ divide r = let n = M.withDefault 0 (paramInt "n" r) in text 200 (showInt (100 / 
 @test
 aFailureNoHandlerCatchesIsA500WhenIsolated : () -> () ! Eff
 aFailureNoHandlerCatchesIsA500WhenIsolated u =
-  let
-    h = isolate divide
-    bad = Log.silenced (\(v : ()) -> h (withCaptures (vec #[("n", "0")]) (request "GET" "/")))
-    good = h (withCaptures (vec #[("n", "4")]) (request "GET" "/"))
-    a =
-      assertEq (responseStatus bad, responseText bad) (500, "internal server error\n") "divided by zero"
+  let h = isolate divide
+      bad = Log.silenced (\(v : ()) -> h (withCaptures (vec #[("n", "0")]) (request "GET" "/")))
+      good = h (withCaptures (vec #[("n", "4")]) (request "GET" "/"))
+      a =
+        assertEq (responseStatus bad, responseText bad) (500, "internal server error\n") "divided by zero"
   in assertEq (responseStatus good, responseText good) (200, "25") "answered"
 
 taken : Request -> Response
@@ -58,10 +55,9 @@ taken r = text 200 "taken"
 @test
 aBodyOverTheLimitIs413 : () -> () ! Test
 aBodyOverTheLimitIs413 u =
-  let
-    h = limitBody 10 taken
-    a =
-      assertEq (responseStatus (h (withBody "0123456789" (request "POST" "/")))) 200 "at the limit"
+  let h = limitBody 10 taken
+      a =
+        assertEq (responseStatus (h (withBody "0123456789" (request "POST" "/")))) 200 "at the limit"
   in assertEq (responseStatus (h (withBody "0123456789a" (request "POST" "/")))) 413 "over it"
 
 created : Request -> Response ! {Log, Time | e}
@@ -70,14 +66,13 @@ created r = text 201 ""
 @test
 aRequestIsLoggedWithoutItsQueryOrItsLineBreaks : () -> () ! Eff
 aRequestIsLoggedWithoutItsQueryOrItsLineBreaks u =
-  let
-    h = logRequests created
-    got = Log.captured (\(v : ()) -> h (request "GET" "/a\r\nforged?token=s3cret"))
-    line =
-      (case snd got of
-        l :: rest -> snd l
-        Nil -> "")
-    a = assert (S.startsWith "GET /a??forged 201 " line) line
+  let h = logRequests created
+      got = Log.captured (\(v : ()) -> h (request "GET" "/a\r\nforged?token=s3cret"))
+      line =
+        (case snd got of
+          l :: rest -> snd l
+          Nil -> "")
+      a = assert (S.startsWith "GET /a??forged 201 " line) line
   in refuteThat (S.contains "s3cret" line) "no query"
 
 empty : Request -> Response ! {Time | e}
@@ -86,9 +81,8 @@ empty r = text 200 ""
 @test
 timingSaysHowLong : () -> () ! Eff
 timingSaysHowLong u =
-  let
-    h = timing empty
-    t = M.withDefault "" (responseHeader "Server-Timing" (h (request "GET" "/")))
+  let h = timing empty
+      t = M.withDefault "" (responseHeader "Server-Timing" (h (request "GET" "/")))
   in assert (S.startsWith "app;dur=" t and S.contains "." t) t
 
 mine : Request -> Response
@@ -97,12 +91,11 @@ mine r = withHeader "Content-Security-Policy" "mine" (text 200 "")
 @test
 securityHeadersAreAddedUnlessAlreadySaid : () -> () ! Test
 securityHeadersAreAddedUnlessAlreadySaid u =
-  let
-    h = securityHeaders mine
-    resp = h (request "GET" "/")
-    a = assertEq (responseHeader "X-Content-Type-Options" resp) (Just "nosniff") "nosniff"
-    b = assertEq (responseHeader "X-Frame-Options" resp) (Just "DENY") "frames"
-    c = assertEq (responseHeader "Referrer-Policy" resp) (Just "no-referrer") "referrer"
+  let h = securityHeaders mine
+      resp = h (request "GET" "/")
+      a = assertEq (responseHeader "X-Content-Type-Options" resp) (Just "nosniff") "nosniff"
+      b = assertEq (responseHeader "X-Frame-Options" resp) (Just "DENY") "frames"
+      c = assertEq (responseHeader "Referrer-Policy" resp) (Just "no-referrer") "referrer"
   in assertEq (V.map snd (V.filter (\(x : (String, String)) ->
     fst x == "Content-Security-Policy") (responseHeaders resp))) (V.singleton "mine") "the handler's own policy, once"
 
@@ -119,42 +112,38 @@ preflight origin =
 @test
 corsAnswersAPreflightFromAnOriginLetIn : () -> () ! Test
 corsAnswersAPreflightFromAnOriginLetIn u =
-  let
-    c = withOrigins (V.singleton "https://app.example") corsDefaults
-    r = cors c app (preflight "https://app.example")
-    a = assertEq (responseStatus r) 204 "no content"
-    b =
-      assertEq (responseHeader "Access-Control-Allow-Origin" r) (Just "https://app.example") "the origin"
-    d = assertEq (responseHeader "Vary" r) (Just "Origin") "varies"
+  let c = withOrigins (V.singleton "https://app.example") corsDefaults
+      r = cors c app (preflight "https://app.example")
+      a = assertEq (responseStatus r) 204 "no content"
+      b =
+        assertEq (responseHeader "Access-Control-Allow-Origin" r) (Just "https://app.example") "the origin"
+      d = assertEq (responseHeader "Vary" r) (Just "Origin") "varies"
   in assert (S.contains "PUT" (M.withDefault "" (responseHeader "Access-Control-Allow-Methods" r))) "the methods"
 
 @test
 corsSaysNothingToAnOriginNotLetIn : () -> () ! Test
 corsSaysNothingToAnOriginNotLetIn u =
-  let
-    c = withOrigins (V.singleton "https://app.example") corsDefaults
-    p = cors c app (preflight "https://evil.example")
-    r = cors c app (fromOrigin "https://evil.example" (request "GET" "/data"))
-    a = assertEq (responseHeader "Access-Control-Allow-Origin" p) Nothing "preflight"
-    b = assertEq (responseHeader "Access-Control-Allow-Origin" r) Nothing "request"
+  let c = withOrigins (V.singleton "https://app.example") corsDefaults
+      p = cors c app (preflight "https://evil.example")
+      r = cors c app (fromOrigin "https://evil.example" (request "GET" "/data"))
+      a = assertEq (responseHeader "Access-Control-Allow-Origin" p) Nothing "preflight"
+      b = assertEq (responseHeader "Access-Control-Allow-Origin" r) Nothing "request"
   in assertEq (responseText r) "data" "answered all the same: the browser keeps it from the page"
 
 @test
 anyOriginIsNeverLetInWithCredentials : () -> () ! Test
 anyOriginIsNeverLetInWithCredentials u =
-  let
-    anyOrigin = cors corsDefaults app (fromOrigin "https://x.example" (request "GET" "/"))
-    a = assertEq (responseHeader "Access-Control-Allow-Origin" anyOrigin) (Just "*") "any"
-    c = withCredentials True corsDefaults
-    r = cors c app (fromOrigin "https://x.example" (request "GET" "/"))
-    b = assertEq (responseHeader "Access-Control-Allow-Origin" r) Nothing "not echoed"
-    named = withOrigins (V.singleton "https://x.example") c
-    n = cors named app (fromOrigin "https://x.example" (request "GET" "/"))
+  let anyOrigin = cors corsDefaults app (fromOrigin "https://x.example" (request "GET" "/"))
+      a = assertEq (responseHeader "Access-Control-Allow-Origin" anyOrigin) (Just "*") "any"
+      c = withCredentials True corsDefaults
+      r = cors c app (fromOrigin "https://x.example" (request "GET" "/"))
+      b = assertEq (responseHeader "Access-Control-Allow-Origin" r) Nothing "not echoed"
+      named = withOrigins (V.singleton "https://x.example") c
+      n = cors named app (fromOrigin "https://x.example" (request "GET" "/"))
   in assertEq (responseHeader "Access-Control-Allow-Origin" n, responseHeader "Access-Control-Allow-Credentials" n) (Just "https://x.example", Just "true") "a named origin, with credentials"
 
 @test
 aRequestWithoutAnOriginIsNotTouchedByCors : () -> () ! Test
 aRequestWithoutAnOriginIsNotTouchedByCors u =
-  let
-    r = cors corsDefaults app (request "GET" "/")
+  let r = cors corsDefaults app (request "GET" "/")
   in assertEq (responseHeaders r) (V.singleton ("Content-Type", "text/plain; charset=utf-8")) "as it was"

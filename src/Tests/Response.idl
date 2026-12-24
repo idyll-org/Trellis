@@ -12,29 +12,26 @@ use Trellis.Response.*
 @test
 eachHelperSaysItsType : () -> () ! Test
 eachHelperSaysItsType u =
-  let
-    a =
-      assertEq (responseHeader "content-type" (text 200 "hi")) (Just "text/plain; charset=utf-8") "text"
-    b =
-      assertEq (responseHeader "Content-Type" (html 200 "<p>")) (Just "text/html; charset=utf-8") "html"
-    j = json 201 (J.jObject (V.singleton ("ok", J.jBool True)))
-    c = assertEq (responseStatus j, responseText j) (201, "{\"ok\":true}") "json"
+  let a =
+        assertEq (responseHeader "content-type" (text 200 "hi")) (Just "text/plain; charset=utf-8") "text"
+      b =
+        assertEq (responseHeader "Content-Type" (html 200 "<p>")) (Just "text/html; charset=utf-8") "html"
+      j = json 201 (J.jObject (V.singleton ("ok", J.jBool True)))
+      c = assertEq (responseStatus j, responseText j) (201, "{\"ok\":true}") "json"
   in assertEq (responseHeader "Content-Type" j) (Just "application/json") "json's type"
 
 @test
 aRedirectSaysWhere : () -> () ! Test
 aRedirectSaysWhere u =
-  let
-    r = redirect "/login"
-    a = assertEq (responseStatus r, responseHeader "Location" r) (302, Just "/login") "302"
-    s = redirectWith 303 "/x"
+  let r = redirect "/login"
+      a = assertEq (responseStatus r, responseHeader "Location" r) (302, Just "/login") "302"
+      s = redirectWith 303 "/x"
   in assertEq (responseStatus s) 303 "another status"
 
 @test
 setHeaderReplacesWhateverTheCase : () -> () ! Test
 setHeaderReplacesWhateverTheCase u =
-  let
-    r = setHeader "X-a" "3" (withHeader "x-a" "2" (withHeader "X-A" "1" (text 200 "")))
+  let r = setHeader "X-a" "3" (withHeader "x-a" "2" (withHeader "X-A" "1" (text 200 "")))
   in assertEq (V.map snd (V.filter (\(h : (String, String)) ->
     fst h != "Content-Type") (responseHeaders r))) (V.singleton "3") "one left"
 
@@ -46,42 +43,39 @@ aCookieHasSafeDefaults u =
 @test
 aCookiesAttributesAreWrittenAsGiven : () -> () ! Test
 aCookiesAttributesAreWrittenAsGiven u =
-  let
-    c =
-      withSameSite SameSite.Strict (withDomain (Just "example.com") (withSecure True (withMaxAge (Just 3600) (newCookie "id" "7"))))
-    a =
-      assertEq (cookieHeader c) "id=7; Path=/; Domain=example.com; Max-Age=3600; Secure; HttpOnly; SameSite=Strict" "every attribute"
-    b =
-      assertEq (cookieHeader (withHttpOnly False (withSameSite SameSite.NoRestriction (newCookie "x" "")))) "x=; Path=/; Secure; SameSite=None" "None is Secure"
+  let c =
+        withSameSite SameSite.Strict (withDomain (Just "example.com") (withSecure True (withMaxAge (Just 3600) (newCookie "id" "7"))))
+      a =
+        assertEq (cookieHeader c) "id=7; Path=/; Domain=example.com; Max-Age=3600; Secure; HttpOnly; SameSite=Strict" "every attribute"
+      b =
+        assertEq (cookieHeader (withHttpOnly False (withSameSite SameSite.NoRestriction (newCookie "x" "")))) "x=; Path=/; Secure; SameSite=None" "None is Secure"
   in assertEq (cookieHeader (expireCookie "x")) "x=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" "expired"
 
 @test
 aCookieCannotAddAnAttributeOrAHeader : () -> () ! Test
 aCookieCannotAddAnAttributeOrAHeader u =
-  let
-    c =
-      withPath (Just "/; Secure\r\nX: 1") (newCookie "a=b; c" "v; Domain=evil.example\r\nSet-Cookie: x=1")
-    h = cookieHeader c
-    a = refuteThat (S.contains "\r" h or S.contains "\n" h) "no line break"
-    b =
-      assertEq (L.filter (\(p : String) ->
-        S.startsWith "Domain" (S.trim p)) (S.split ";" h)) Nil "no domain"
-    d = assert (isOk (checkResponse (setCookie c (text 200 "")))) "sendable"
+  let c =
+        withPath (Just "/; Secure\r\nX: 1") (newCookie "a=b; c" "v; Domain=evil.example\r\nSet-Cookie: x=1")
+      h = cookieHeader c
+      a = refuteThat (S.contains "\r" h or S.contains "\n" h) "no line break"
+      b =
+        assertEq (L.filter (\(p : String) ->
+          S.startsWith "Domain" (S.trim p)) (S.split ";" h)) Nil "no domain"
+      d = assert (isOk (checkResponse (setCookie c (text 200 "")))) "sendable"
   in assertEq h "a%3Db%3B%20c=v%3B%20Domain%3Devil.example%0D%0ASet-Cookie%3A%20x%3D1; Path=/%3B%20Secure%0D%0AX:%201; HttpOnly; SameSite=Lax" "encoded"
 
 @test
 aHeaderWithALineBreakIsRefused : () -> () ! Test
 aHeaderWithALineBreakIsRefused u =
-  let
-    a = assert (isOk (checkResponse (withHeader "X-Ok" "a\tb" (text 200 "x")))) "a tab"
-    b =
-      refuteThat (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
-    c = refuteThat (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
-    nul = bytesToString #[toUInt8 97; toUInt8 0]
-    d = refuteThat (isOk (checkResponse (withHeader "X-Nul" nul (text 200 "x")))) "NUL"
-    e = refuteThat (isOk (checkResponse (withHeader "Bad Name" "v" (text 200 "x")))) "a space"
-    f = refuteThat (isOk (checkResponse (withHeader "" "v" (text 200 "x")))) "no name"
-    g = refuteThat (isOk (checkResponse (status 42))) "a status of two digits"
+  let a = assert (isOk (checkResponse (withHeader "X-Ok" "a\tb" (text 200 "x")))) "a tab"
+      b =
+        refuteThat (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
+      c = refuteThat (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
+      nul = bytesToString #[toUInt8 97; toUInt8 0]
+      d = refuteThat (isOk (checkResponse (withHeader "X-Nul" nul (text 200 "x")))) "NUL"
+      e = refuteThat (isOk (checkResponse (withHeader "Bad Name" "v" (text 200 "x")))) "a space"
+      f = refuteThat (isOk (checkResponse (withHeader "" "v" (text 200 "x")))) "no name"
+      g = refuteThat (isOk (checkResponse (status 42))) "a status of two digits"
   in assertEq (L.filter (\(n : Int) -> isOk (checkResponse (status n))) #[
     100,
     101,

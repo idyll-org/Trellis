@@ -65,18 +65,16 @@ withStore db h req =
 
 adding : TVar Db -> String -> Note ! Stm
 adding db words =
-  let
-    d = readTVar db
-    note = Note { noteId = d.next, words = words }
-    u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
+  let d = readTVar db
+      note = Note { noteId = d.next, words = words }
+      u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
   in note
 
 removing : TVar Db -> Int -> Bool ! Stm
 removing db id =
-  let
-    d = readTVar db
-    kept = V.filter (\(n : Note) -> n.noteId != id) d.notes
-    u = writeTVar db (Db { next = d.next, notes = kept })
+  let d = readTVar db
+      kept = V.filter (\(n : Note) -> n.noteId != id) d.notes
+      u = writeTVar db (Db { next = d.next, notes = kept })
   in V.len kept != V.len d.notes
 
 -- --- the handlers --------------------------------------------------------------
@@ -89,28 +87,24 @@ list r = json 200 (J.jArray (V.map noteJson (allNotes ())))
 
 create : Request -> Response ! {Store Note, Halt Response | e}
 create r =
-  let
-    body = needOk (\(why : String) -> jsonError 400 why) (jsonBody r)
-    words =
-      need (jsonError 422 "expected {\"text\": \"...\"}") (M.andThen J.asString (J.get "text" body))
+  let body = needOk (\(why : String) -> jsonError 400 why) (jsonBody r)
+      words =
+        need (jsonError 422 "expected {\"text\": \"...\"}") (M.andThen J.asString (J.get "text" body))
   in if S.isEmpty (S.trim words)
     then jsonError 422 "a note needs some text"
-    else let
-      note = addNote words
-    in setHeader "Location" ("/api/notes/" ++ showInt note.noteId) (json 201 (noteJson note))
+    else let note = addNote words
+         in setHeader "Location" ("/api/notes/" ++ showInt note.noteId) (json 201 (noteJson note))
 
 one : Request -> Response ! {Store Note, Halt Response | e}
 one r =
-  let
-    id = need (jsonError 400 "no id") (paramInt "id" r)
+  let id = need (jsonError 400 "no id") (paramInt "id" r)
   in case findNote id of
     Just n -> json 200 (noteJson n)
     Nothing -> jsonError 404 ("no note " ++ showInt id)
 
 remove : Request -> Response ! {Store Note, Halt Response | e}
 remove r =
-  let
-    id = need (jsonError 400 "no id") (paramInt "id" r)
+  let id = need (jsonError 400 "no id") (paramInt "id" r)
   in if removeNote id then status 204 else jsonError 404 ("no note " ++ showInt id)
 
 -- --- counting requests ---------------------------------------------------------
@@ -131,26 +125,24 @@ stats hits r = json 200 (J.jObject (V.singleton ("requests", J.jInt (readTVarIO 
 -- Everything but the server: what the tests below call without a socket.
 app : TVar Db -> TVar Int -> String -> Request -> Response ! Eff
 app db hits public req =
-  let
-    routes =
-      router (V.fromList #[
-        group "/api" (V.fromList #[
-          Router.get "/notes" list,
-          post "/notes" create,
-          Router.get "/notes/:id:int" one,
-          delete "/notes/:id:int" remove,
-          Router.get "/stats" (stats hits)
-        ]),
-        Router.get "/*" (serveDir public)
-      ])
+  let routes =
+        router (V.fromList #[
+          group "/api" (V.fromList #[
+            Router.get "/notes" list,
+            post "/notes" create,
+            Router.get "/notes/:id:int" one,
+            delete "/notes/:id:int" remove,
+            Router.get "/stats" (stats hits)
+          ]),
+          Router.get "/*" (serveDir public)
+        ])
   in logRequests (timing (securityHeaders (recover (counting hits (withStore db routes))))) req
 
 main : () -> () ! Eff
 main u =
-  let
-    db = newTVarIO (Db { next = 1, notes = V.empty })
-    hits = newTVarIO 0
-    port = M.withDefault 8080 (M.andThen S.toInt (getEnv "PORT"))
+  let db = newTVarIO (Db { next = 1, notes = V.empty })
+      hits = newTVarIO 0
+      port = M.withDefault 8080 (M.andThen S.toInt (getEnv "PORT"))
   in case serve (withPort port defaults) (app db hits "public") of
     Err why -> putStrLn ("cannot serve: " ++ why)
     Ok v -> ()
@@ -170,30 +162,27 @@ fresh u = newTVarIO (Db { next = 1, notes = V.empty })
 @test
 notesAreAddedFoundAndRemoved : () -> () ! Eff
 notesAreAddedFoundAndRemoved u =
-  let
-    h = app (fresh ()) (newTVarIO 0) "public"
-    a =
-      assertEq (call h (posting "{\"text\": \"milk\"}")) (201, "{\"id\":1,\"text\":\"milk\"}") "added"
-    b =
-      assertEq (call h (request "GET" "/api/notes/1")) (200, "{\"id\":1,\"text\":\"milk\"}") "found"
-    c = assertEq (call h (request "DELETE" "/api/notes/1")) (204, "") "removed"
+  let h = app (fresh ()) (newTVarIO 0) "public"
+      a =
+        assertEq (call h (posting "{\"text\": \"milk\"}")) (201, "{\"id\":1,\"text\":\"milk\"}") "added"
+      b =
+        assertEq (call h (request "GET" "/api/notes/1")) (200, "{\"id\":1,\"text\":\"milk\"}") "found"
+      c = assertEq (call h (request "DELETE" "/api/notes/1")) (204, "") "removed"
   in assertEq (call h (request "GET" "/api/notes")) (200, "[]") "none left"
 
 @test
 aBadNoteIsAnsweredWithWhy : () -> () ! Eff
 aBadNoteIsAnsweredWithWhy u =
-  let
-    h = app (fresh ()) (newTVarIO 0) "public"
-    a = assertEq (fst (call h (posting "{\"text\": 5}"))) 422 "not text"
-    b = assertEq (fst (call h (posting "{"))) 400 "not JSON"
+  let h = app (fresh ()) (newTVarIO 0) "public"
+      a = assertEq (fst (call h (posting "{\"text\": 5}"))) 422 "not text"
+      b = assertEq (fst (call h (posting "{"))) 400 "not JSON"
   in assertEq (fst (call h (request "PUT" "/api/notes/1"))) 405 "no such method"
 
 @test
 requestsAreCounted : () -> () ! Eff
 requestsAreCounted u =
-  let
-    hits = newTVarIO 0
-    h = app (fresh ()) hits "public"
-    a = call h (request "GET" "/api/notes")
-    b = call h (request "GET" "/api/notes")
+  let hits = newTVarIO 0
+      h = app (fresh ()) hits "public"
+      a = call h (request "GET" "/api/notes")
+      b = call h (request "GET" "/api/notes")
   in assertEq (call h (request "GET" "/api/stats")) (200, "{\"requests\":3}") "three"

@@ -11,70 +11,65 @@ use Trellis.Request.*
 @test
 theQueryIsDecoded : () -> () ! Test
 theQueryIsDecoded u =
-  let
-    r = request "GET" "/search?q=a+b%21&tag=x&tag=y&empty="
-    a = assertEq (requestPath r) "/search" "the path"
-    b = assertEq (queryParam "q" r) (Just "a b!") "decoded"
-    c = assertEq (queryAll "tag" r) (vec #["x", "y"]) "every value"
-    d = assertEq (queryParam "empty" r) (Just "") "empty"
+  let r = request "GET" "/search?q=a+b%21&tag=x&tag=y&empty="
+      a = assertEq (requestPath r) "/search" "the path"
+      b = assertEq (queryParam "q" r) (Just "a b!") "decoded"
+      c = assertEq (queryAll "tag" r) (vec #["x", "y"]) "every value"
+      d = assertEq (queryParam "empty" r) (Just "") "empty"
   in assertEq (queryParam "nope" r) Nothing "missing"
 
 @test
 aHeaderIsFoundWhateverItsCase : () -> () ! Test
 aHeaderIsFoundWhateverItsCase u =
-  let
-    r = withRequestHeader "X-Thing" "1" (request "GET" "/")
-    a = assertEq (header "x-thing" r) (Just "1") "small letters"
+  let r = withRequestHeader "X-Thing" "1" (request "GET" "/")
+      a = assertEq (header "x-thing" r) (Just "1") "small letters"
   in assertEq (header "X-THING" r) (Just "1") "capitals"
 
 @test
 cookiesAreReadFromEveryCookieHeader : () -> () ! Test
 cookiesAreReadFromEveryCookieHeader u =
-  let
-    r =
-      withRequestHeader "cookie" "d=4" (withRequestHeader "Cookie" "a=1; b=\"quoted\"; c=%3B%20x" (request "GET" "/"))
-    a = assertEq (cookie "a" r) (Just "1") "plain"
-    b = assertEq (cookie "b" r) (Just "quoted") "quoted"
-    c = assertEq (cookie "c" r) (Just "; x") "decoded"
-    d = assertEq (cookie "d" r) (Just "4") "a second header"
+  let r =
+        withRequestHeader "cookie" "d=4" (withRequestHeader "Cookie" "a=1; b=\"quoted\"; c=%3B%20x" (request "GET" "/"))
+      a = assertEq (cookie "a" r) (Just "1") "plain"
+      b = assertEq (cookie "b" r) (Just "quoted") "quoted"
+      c = assertEq (cookie "c" r) (Just "; x") "decoded"
+      d = assertEq (cookie "d" r) (Just "4") "a second header"
   in assertEq (cookie "e" r) Nothing "missing"
 
 @test
 aFormIsReadOnlyWhenItSaysItIsOne : () -> () ! Test
 aFormIsReadOnlyWhenItSaysItIsOne u =
-  let
-    body = "name=Ada+Lovelace&lang=idyll%21"
-    r =
-      withBody body (withRequestHeader "Content-Type" "application/x-www-form-urlencoded; charset=utf-8" (request "POST" "/"))
-    a = assertEq (formField "name" r) (Just "Ada Lovelace") "a field"
-    b = assertEq (form r) (Ok (vec #[("name", "Ada Lovelace"), ("lang", "idyll!")])) "every field"
-    other = withBody body (withRequestHeader "Content-Type" "text/plain" (request "POST" "/"))
+  let body = "name=Ada+Lovelace&lang=idyll%21"
+      r =
+        withBody body (withRequestHeader "Content-Type" "application/x-www-form-urlencoded; charset=utf-8" (request "POST" "/"))
+      a = assertEq (formField "name" r) (Just "Ada Lovelace") "a field"
+      b = assertEq (form r) (Ok (vec #[("name", "Ada Lovelace"), ("lang", "idyll!")])) "every field"
+      other = withBody body (withRequestHeader "Content-Type" "text/plain" (request "POST" "/"))
   in assert (isErr (form other)) "said to be text"
 
 @test
 aJsonBodyIsParsedWithClearErrors : () -> () ! Test
 aJsonBodyIsParsedWithClearErrors u =
-  let
-    json = withRequestHeader "Content-Type" "application/json" (request "POST" "/")
-    a =
-      assertEq (jsonBody (withBody "{\"n\": 1}" json)) (Ok (J.jObject (vec #[
-        ("n", J.jInt 1)
-      ]))) "an object"
-    b =
-      assertEq (jsonBody (withBody "{}" (request "POST" "/"))) (Err "expected JSON (Content-Type: application/json), not `nothing`") "no Content-Type"
-    c = assertEq (jsonBody json) (Err "expected JSON, but the body is empty") "empty"
-    d = assert (errStarts "the body is not JSON: " (jsonBody (withBody "{\"n\":" json))) "cut short"
-    e =
-      assert (isOk (jsonBody (withBody "[]" (withRequestHeader "Content-Type" "application/problem+json" (request "POST" "/"))))) "+json"
+  let json = withRequestHeader "Content-Type" "application/json" (request "POST" "/")
+      a =
+        assertEq (jsonBody (withBody "{\"n\": 1}" json)) (Ok (J.jObject (vec #[
+          ("n", J.jInt 1)
+        ]))) "an object"
+      b =
+        assertEq (jsonBody (withBody "{}" (request "POST" "/"))) (Err "expected JSON (Content-Type: application/json), not `nothing`") "no Content-Type"
+      c = assertEq (jsonBody json) (Err "expected JSON, but the body is empty") "empty"
+      d =
+        assert (errStarts "the body is not JSON: " (jsonBody (withBody "{\"n\":" json))) "cut short"
+      e =
+        assert (isOk (jsonBody (withBody "[]" (withRequestHeader "Content-Type" "application/problem+json" (request "POST" "/"))))) "+json"
   in assertEq (contentType (withRequestHeader "Content-Type" "Application/JSON; charset=utf-8" (request "POST" "/"))) "application/json" "the media type, in small letters"
 
 @test
 aCaptureCanBeReadAsANumber : () -> () ! Test
 aCaptureCanBeReadAsANumber u =
-  let
-    r = withCaptures (vec #[("id", "42"), ("name", "x")]) (request "GET" "/")
-    a = assertEq (param "name" r) (Just "x") "a capture"
-    b = assertEq (paramInt "id" r) (Just 42) "a number"
+  let r = withCaptures (vec #[("id", "42"), ("name", "x")]) (request "GET" "/")
+      a = assertEq (param "name" r) (Just "x") "a capture"
+      b = assertEq (paramInt "id" r) (Just 42) "a number"
   in assertEq (paramInt "name" r) Nothing "not a number"
 
 isErr : {a b : Type} -> Result a b -> Bool
@@ -98,22 +93,20 @@ errStarts prefix r =
 @test
 aCookiesNameIsNotDecoded : () -> () ! Test
 aCookiesNameIsNotDecoded u =
-  let
-    r = withRequestHeader "Cookie" "%73=attacker; s=real; __Host-%69d=x" (request "GET" "/")
-    a = assertEq (cookie "s" r) (Just "real") "the real one"
-    b = assertEq (cookie "%73" r) (Just "attacker") "the other, by its own name"
+  let r = withRequestHeader "Cookie" "%73=attacker; s=real; __Host-%69d=x" (request "GET" "/")
+      a = assertEq (cookie "s" r) (Just "real") "the real one"
+      b = assertEq (cookie "%73" r) (Just "attacker") "the other, by its own name"
   in assertEq (cookie "__Host-id" r) Nothing "no __Host- cookie by an escape"
 
 @test
 aCaptureNumberThatWouldOverflowIsNone : () -> () ! Test
 aCaptureNumberThatWouldOverflowIsNone u =
-  let
-    r =
-      withCaptures (vec #[
-        ("a", "99999999999999999999"),
-        ("b", "007"),
-        ("c", "-0")
-      ]) (request "GET" "/")
+  let r =
+        withCaptures (vec #[
+          ("a", "99999999999999999999"),
+          ("b", "007"),
+          ("c", "-0")
+        ]) (request "GET" "/")
   in assertEq (L.map (\(n : String) -> paramInt n r) #["a", "b", "c"]) #[
     Nothing,
     Nothing,
@@ -127,23 +120,23 @@ jsonOf body =
 @test
 jsonNestedTooDeepIsRefusedBeforeItIsParsed : () -> () ! Test
 jsonNestedTooDeepIsRefusedBeforeItIsParsed u =
-  let
-    deep = repeat "[" 600000
-    a =
-      assertEq (jsonBody (jsonOf deep)) (Err "the JSON is nested more than 512 deep") "a scan, not a parse"
-    b = assert (isOk (jsonBody (jsonOf (repeat "[" 512 ++ repeat "]" 512)))) "512 deep"
-    c = assert (isErr (jsonBody (jsonOf (repeat "[" 513 ++ repeat "]" 513)))) "513 deep"
-    d =
-      assert (isOk (jsonBody (jsonOf ("[\"" ++ repeat "[{" 1000 ++ "\\\"\"]")))) "brackets in a string do not count"
-    e = assert (isErr (jsonBodyWithin 2 (jsonOf "[[[1]]]"))) "a depth of one's own"
+  let deep = repeat "[" 600000
+      a =
+        assertEq (jsonBody (jsonOf deep)) (Err "the JSON is nested more than 512 deep") "a scan, not a parse"
+      b = assert (isOk (jsonBody (jsonOf (repeat "[" 512 ++ repeat "]" 512)))) "512 deep"
+      c = assert (isErr (jsonBody (jsonOf (repeat "[" 513 ++ repeat "]" 513)))) "513 deep"
+      d =
+        assert (isOk (jsonBody (jsonOf ("[\"" ++ repeat "[{" 1000 ++ "\\\"\"]")))) "brackets in a string do not count"
+      e = assert (isErr (jsonBodyWithin 2 (jsonOf "[[[1]]]"))) "a depth of one's own"
   in assert (isOk (jsonBodyWithin 3 (jsonOf "[[{}]]"))) "within it"
 
 @test
 paramIntReadsTheCaptureAsSent : () -> () ! Test
 paramIntReadsTheCaptureAsSent u =
-  let
-    r =
-      withRawCaptures (vec #[("id", "%31")]) (withCaptures (vec #[("id", "1")]) (request "GET" "/"))
-    a = assertEq (paramInt "id" r) Nothing "an escape is not a digit"
-    b = assertEq (param "id" r) (Just "1") "though the capture is decoded"
+  let r =
+        withRawCaptures (vec #[("id", "%31")]) (withCaptures (vec #[
+          ("id", "1")
+        ]) (request "GET" "/"))
+      a = assertEq (paramInt "id" r) Nothing "an escape is not a digit"
+      b = assertEq (param "id" r) (Just "1") "though the capture is decoded"
   in assertEq (paramInt "id" (withRawCaptures V.empty r)) (Just 1) "captures alone, for a test"
