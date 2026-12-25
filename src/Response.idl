@@ -285,7 +285,7 @@ validValue : String -> Bool
 validValue value = allBytes (\(n : Int) -> n == 9 or (n >= 32 and n != 127)) value
 
 badHeader : (String, String) -> Bool
-badHeader h = not (validName (fst h)) or not (validValue (snd h))
+badHeader h = (h |> fst |> validName |> not) or (h |> snd |> validValue |> not)
 
 -- `r`, if it can be sent as it is: its status from 200 to 999 (a 1xx is the
 -- server's to send, not a handler's), and every header

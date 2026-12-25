@@ -93,7 +93,7 @@ fit pieces segs i j got prefix
         let rest = V.drop segs j
         in Just (V.pushBack got (Got {
           gotName = name,
-          gotValue = S.join "/" (V.toList (V.map Url.decodeSegment rest)),
+          gotValue = rest |> V.map Url.decodeSegment |> V.toList |> S.join "/",
           gotRaw = S.join "/" (V.toList rest)
         }), V.empty)
       piece ->

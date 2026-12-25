@@ -50,7 +50,7 @@ use Trellis.Response (Response, text, bytes)
 @pub
 serveDir : String -> Request -> Response ! {Fs, Process | e}
 serveDir root req =
-  case safeParts (M.withDefault "" (param "*" req)) of
+  case req |> param "*" |> M.withDefault "" |> safeParts of
     Nothing -> notFound ()
     Just parts -> serveFile (Path.joinAll (resolved root :: V.toList parts))
 
@@ -90,7 +90,7 @@ safeParts : String -> Maybe (Vector String)
 safeParts rel
   | S.startsWith "/" rel or not (allBytes safeByte rel) = Nothing
   | otherwise =
-    let parts = V.filter (\(p : String) -> not (S.isEmpty p)) (V.fromList (S.split "/" rel))
+    let parts = rel |> S.split "/" |> V.fromList |> V.filter (\(p : String) -> not (S.isEmpty p))
     in if V.any unsafePart parts then Nothing else Just parts
 
 unsafePart : String -> Bool

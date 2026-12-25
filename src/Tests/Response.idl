@@ -31,7 +31,7 @@ aRedirectSaysWhere u =
 @test
 setHeaderReplacesWhateverTheCase : () -> () ! Test
 setHeaderReplacesWhateverTheCase u =
-  let r = setHeader "X-a" "3" (withHeader "x-a" "2" (withHeader "X-A" "1" (text 200 "")))
+  let r = text 200 "" |> withHeader "X-A" "1" |> withHeader "x-a" "2" |> setHeader "X-a" "3"
   in assertEq (V.map snd (V.filter (\(h : (String, String)) ->
     fst h != "Content-Type") (responseHeaders r))) (V.singleton "3") "one left"
 
@@ -44,7 +44,11 @@ aCookieHasSafeDefaults u =
 aCookiesAttributesAreWrittenAsGiven : () -> () ! Test
 aCookiesAttributesAreWrittenAsGiven u =
   let c =
-        withSameSite SameSite.Strict (withDomain (Just "example.com") (withSecure True (withMaxAge (Just 3600) (newCookie "id" "7"))))
+        newCookie "id" "7"
+          |> withMaxAge (Just 3600)
+          |> withSecure True
+          |> withDomain (Just "example.com")
+          |> withSameSite SameSite.Strict
       a =
         assertEq (cookieHeader c) "id=7; Path=/; Domain=example.com; Max-Age=3600; Secure; HttpOnly; SameSite=Strict" "every attribute"
       b =
@@ -61,22 +65,22 @@ aCookieCannotAddAnAttributeOrAHeader u =
       b =
         assertEq (L.filter (\(p : String) ->
           S.startsWith "Domain" (S.trim p)) (S.split ";" h)) Nil "no domain"
-      d = assert (isOk (checkResponse (setCookie c (text 200 "")))) "sendable"
+      d = assert (text 200 "" |> setCookie c |> checkResponse |> isOk) "sendable"
   in assertEq h "a%3Db%3B%20c=v%3B%20Domain%3Devil.example%0D%0ASet-Cookie%3A%20x%3D1; Path=/%3B%20Secure%0D%0AX:%201; HttpOnly; SameSite=Lax" "encoded"
 
 @test
 aHeaderWithALineBreakIsRefused : () -> () ! Test
 aHeaderWithALineBreakIsRefused u =
-  let a = assert (isOk (checkResponse (withHeader "X-Ok" "a\tb" (text 200 "x")))) "a tab"
+  let a = assert (text 200 "x" |> withHeader "X-Ok" "a\tb" |> checkResponse |> isOk) "a tab"
       b =
         refuteThat (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
       c = refuteThat (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
       nul = bytesToString #[toUInt8 97; toUInt8 0]
-      d = refuteThat (isOk (checkResponse (withHeader "X-Nul" nul (text 200 "x")))) "NUL"
-      e = refuteThat (isOk (checkResponse (withHeader "Bad Name" "v" (text 200 "x")))) "a space"
-      f = refuteThat (isOk (checkResponse (withHeader "" "v" (text 200 "x")))) "no name"
+      d = refuteThat (text 200 "x" |> withHeader "X-Nul" nul |> checkResponse |> isOk) "NUL"
+      e = refuteThat (text 200 "x" |> withHeader "Bad Name" "v" |> checkResponse |> isOk) "a space"
+      f = refuteThat (text 200 "x" |> withHeader "" "v" |> checkResponse |> isOk) "no name"
       g = refuteThat (isOk (checkResponse (status 42))) "a status of two digits"
-  in assertEq (L.filter (\(n : Int) -> isOk (checkResponse (status n))) #[
+  in assertEq (L.filter (\(n : Int) -> n |> status |> checkResponse |> isOk) #[
     100,
     101,
     199,

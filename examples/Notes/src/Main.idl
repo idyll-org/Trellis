@@ -83,7 +83,7 @@ noteJson : Note -> Json
 noteJson n = J.jObject (V.fromList #[("id", J.jInt n.noteId), ("text", J.jString n.words)])
 
 list : Request -> Response ! {Store Note | e}
-list r = json 200 (J.jArray (V.map noteJson (allNotes ())))
+list r = allNotes () |> V.map noteJson |> J.jArray |> json 200
 
 create : Request -> Response ! {Store Note, Halt Response | e}
 create r =
