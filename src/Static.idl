@@ -90,8 +90,7 @@ safeParts : String -> Maybe (Vector String)
 safeParts rel
   | S.startsWith "/" rel or not (allBytes safeByte rel) = Nothing
   | otherwise =
-    let
-      parts = rel |> S.split "/" |> V.fromList |> V.filter (\(p : String) -> not (S.isEmpty p))
+    let parts = rel |> S.split "/" |> V.fromList |> V.filter (\(p : String) -> not (S.isEmpty p))
     in if V.any unsafePart parts then Nothing else Just parts
 
 unsafePart : String -> Bool
