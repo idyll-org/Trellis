@@ -7,42 +7,44 @@ and everything between them is composed by applying one to another.
 
 ```idris
 use Trellis.*
-use Trellis.Router as Router
 use Std.Json as J
 use Std.Collections.Vector as V
 
-hello : (r : Request) -> Response ! {Halt Response | e}
+hello : Request -> Response ! {Halt Response | e}
 hello r = text 200 ("hello, " ++ need (text 400 "who?\n") (param "name" r) ++ "\n")
 
-user : (r : Request) -> Response ! {Halt Response | e}
-user r = json 200 (J.jObject (V.singleton ("id", J.jInt (need (status 400) (paramInt "id" r)))))
+user : Request -> Response ! {Halt Response | e}
+user r =
+  let id = need (status 400) (paramInt "id" r)
+  in json 200 (J.jObject (V.singleton ("id", J.jInt id)))
 
 main : () -> () ! Eff
 main u =
-  let app = router (V.fromList #[
-    Router.get "/hello/:name" hello,
-    group "/api" (V.singleton (Router.get "/users/:id:int" user)),
-    Router.get "/*" (serveDir "public")
-  ]) in
-  case serve defaults (logRequests (securityHeaders (recover app))) of
+  let app =
+        router (V.fromList #[
+          get "/hello/:name" hello,
+          group "/api" (V.singleton (get "/users/:id:int" user)),
+          get "/*" (serveDir "public")
+        ])
+  in case serve defaults (logRequests (securityHeaders (recover app))) of
     Err why -> putStrLn ("cannot serve: " ++ why)
     Ok v -> ()
 ```
 
 ## Requirements
 
-Trellis is written over `Std.Net` and `Std.Http`, which come to Idyll's
-standard library with [Idyll pull request
-#87](https://github.com/idyll-org/Idyll/pull/87). Until that is merged and
-released, the released `idyll` does not have them, and Trellis does not
-build with it: build Idyll from that branch.
+Trellis is written over `Std.Net` and `Std.Http`, which Idyll v0.1.0-alpha
+does not have. Until 0.1.0 is released, use a nightly build:
+`idyllup install nightly`.
 
 ## Routing
 
 `router` takes routes, tries them in order, and the first whose method and
 pattern fit answers. A pattern's segments are words, `:name` (any one
 non-empty segment, decoded), `:name:int` and a last `*` (the rest of the
-path). `group "/api" routes` puts routes under a prefix, which may capture too.
+path). `get`, `post`, `put`, `patch`, `delete` and `options` make a route for
+their method, `route` one for a method you name, and `anyMethod` one for them
+all. `group "/api" routes` puts routes under a prefix, which may capture too.
 A path that fits no route is `404`; one that fits a route of another method is
 `405 Method Not Allowed` with an `Allow` header. A `GET` route answers `HEAD`:
 the server sends the same headers, the body's length among them, and no body.
@@ -83,7 +85,7 @@ was started (`$PWD`).
 | `recover` | what a handler throws (`Std.Exn`) is a `500`, logged and not sent |
 | `isolate` | a handler on a thread of its own, so that even a failure no handler catches (a division by zero) is a `500` |
 | `cors config` | CORS preflights and headers, for the origins `config` lets in. Apply it once, around everything; and `corsDefaults` lets any site in, so name the origins (`withOrigins`) for an API that changes anything |
-| `securityHeaders` | `nosniff`, `X-Frame-Options`, a `Content-Security-Policy`, `Referrer-Policy` |
+| `securityHeaders` | `nosniff`, `X-Frame-Options`, a `Content-Security-Policy`, `Referrer-Policy`, `Cross-Origin-Opener-Policy` |
 | `limitBody n` | `413` for a body over `n` bytes, for a server other than Trellis's |
 
 ## Effects and state
@@ -99,14 +101,19 @@ effect Store (n : Type) where
   allNotes : () -> Vector n
   addNote : String -> n
 
-list : (r : Request) -> Response ! {Store Note | e}
-list r = json 200 (J.jArray (V.map noteJson (allNotes ())))
+list : Request -> Response ! {Store Note | e}
+list r = allNotes () |> V.map noteJson |> J.jArray |> json 200
 
-withStore : (db : TVar Db) -> (h : (r : Request) -> Response ! {Store Note, Thread, Div | e}) -> (req : Request) -> Response ! {Thread, Div | e}
-withStore db h req = handle h req with
-  return x -> x
-  allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
-  addNote words k -> k (atomically (\(v : ()) -> adding db words))
+withStore
+   : TVar Db
+  -> (Request -> Response ! {Store Note, Thread, Div | e})
+  -> Request
+  -> Response ! {Thread, Div | e}
+withStore db h req =
+  handle h req with
+    return x -> x
+    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
+    addNote words k -> k (atomically (\(v : ()) -> adding db words))
 ```
 
 Since a handler is a function, a test calls it, with no socket:
@@ -183,16 +190,14 @@ in `isolate` to answer `500` instead.
 
 ## What it does not do yet
 
-- Files are read whole, and as text: `Std.Fs` can read neither part of a file
-  nor its bytes as they are, so there are no ranges, a large file is held in
-  memory while it is sent, and a file that is not UTF-8 (an image, say) has
-  its malformed bytes sent as U+FFFD.
-- `Std.Thread` has no way to run something when a thread ends, nor to learn
-  that one failed: the server watches each connection's thread, and
-  `isolate` each handler's, by a listening socket on a free port of
-  127.0.0.1 that the thread opens and the runtime closes when it ends, looked
-  at every 20 milliseconds. Each connection costs that socket and two more
-  threads, and an isolated request two sockets and two threads.
+- `serveDir` reads a file whole, and as text: a file that is not UTF-8 (an
+  image, say) is answered `404`, a large one is held in memory while it is
+  sent, and there are no ranges.
+- The server watches each connection's thread, and `isolate` each handler's,
+  by a listening socket on a free port of 127.0.0.1 that the thread opens and
+  the runtime closes when it ends, looked at every 20 milliseconds. Each
+  connection costs that socket and two more threads, and an isolated request
+  two sockets and two threads.
 - A connection's deadline is kept by cancelling its thread from a watchdog:
   it ends the connection, not just the read or write. There is no deadline
   per route.
