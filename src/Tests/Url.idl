@@ -10,25 +10,22 @@ use Trellis.Url (decodeSegment, decodeQuery, encode, pairs, segments, wholeNumbe
 @test
 escapesAreDecodedAndAPlusIsASpaceOnlyInAQuery : () -> () ! Test
 escapesAreDecodedAndAPlusIsASpaceOnlyInAQuery u =
-  let
-    a = assertEq (decodeSegment "a%20b+c") "a b+c" "a segment keeps its +"
-    b = assertEq (decodeQuery "a%20b+c") "a b c" "a query's + is a space"
+  let a = assertEq (decodeSegment "a%20b+c") "a b+c" "a segment keeps its +"
+      b = assertEq (decodeQuery "a%20b+c") "a b c" "a query's + is a space"
   in assertEq (decodeSegment "caf%C3%A9") "café" "escapes are bytes of UTF-8"
 
 @test
 aPercentThatIsNotAnEscapeIsKept : () -> () ! Test
 aPercentThatIsNotAnEscapeIsKept u =
-  let
-    a = assertEq (decodeQuery "100%") "100%" "at the end"
-    b = assertEq (decodeQuery "%zz") "%zz" "not hexadecimal"
+  let a = assertEq (decodeQuery "100%") "100%" "at the end"
+      b = assertEq (decodeQuery "%zz") "%zz" "not hexadecimal"
   in assertEq (decodeQuery "%4") "%4" "one digit"
 
 @test
 encodingIsWhatDecodingReadsBack : () -> () ! Test
 encodingIsWhatDecodingReadsBack u =
-  let
-    s = "a b/c;d=e&f\r\ng%é~"
-    a = assertEq (decodeSegment (encode s)) s "round trip"
+  let s = "a b/c;d=e&f\r\ng%é~"
+      a = assertEq (decodeSegment (encode s)) s "round trip"
   in assertEq (encode "a b;\r\n") "a%20b%3B%0D%0A" "everything but the unreserved"
 
 @test
@@ -42,30 +39,27 @@ pairsAreDecodedInOrderRepeatsAndAll u =
 @test
 aPathIsSegments : () -> () ! Test
 aPathIsSegments u =
-  let
-    a = assertEq (segments "/") V.empty "the root"
-    b = assertEq (segments "/a/b") (V.fromList #["a", "b"]) "two"
+  let a = assertEq (segments "/") V.empty "the root"
+      b = assertEq (segments "/a/b") (V.fromList #["a", "b"]) "two"
   in assertEq (segments "/a/") (V.fromList #["a", ""]) "a trailing slash"
 
 @test
 aLongRunOfEscapesIsDecodedInOnePass : () -> () ! Test
 aLongRunOfEscapesIsDecodedInOnePass u =
-  let
-    s = repeat "%41+" 200000
-    a = assertEq (S.byteLength (decodeQuery s)) 400000 "decoded"
+  let s = repeat "%41+" 200000
+      a = assertEq (S.byteLength (decodeQuery s)) 400000 "decoded"
   in assertEq (S.byteLength (encode (repeat " " 200000))) 600000 "encoded"
 
 @test
 aWholeNumberIsWrittenOneWay : () -> () ! Test
 aWholeNumberIsWrittenOneWay u =
-  let
-    a =
-      assertEq (L.map wholeNumber #["0", "42", "-7", "999999999999999999"]) #[
-        Just 0,
-        Just 42,
-        Just (0 - 7),
-        Just 999999999999999999
-      ] "taken"
+  let a =
+        assertEq (L.map wholeNumber #["0", "42", "-7", "999999999999999999"]) #[
+          Just 0,
+          Just 42,
+          Just (0 - 7),
+          Just 999999999999999999
+        ] "taken"
   in assertEq
     (L.filter (\(s : String) -> wholeNumber s != Nothing) #[
       "",

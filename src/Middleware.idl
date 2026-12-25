@@ -37,9 +37,8 @@ recover h req =
   handle h req with
     return x -> x
     throw why k ->
-      let
-        u =
-          Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed: " ++ clean why)
+      let u =
+            Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed: " ++ clean why)
       in internalError ()
 
 -- What an isolated handler's thread says: its answer, that it failed, or
@@ -57,21 +56,19 @@ data Answer = Gave Response | Failed
 @pub
 isolate : (Request -> Response ! Eff) -> Request -> Response ! Eff
 isolate h req =
-  let
-    answers = Thread.newChannel ()
-    tokens = Thread.newChannel ()
-    mine = Watch.token ()
-    t = Thread.spawn (\(u : ()) -> worker h req answers tokens)
-    g = Thread.spawn (\(u : ()) -> guard mine (Thread.receive tokens) answers t)
-    got = Thread.receive answers
-    c = Thread.cancel g
-    d = Watch.release mine
+  let answers = Thread.newChannel ()
+      tokens = Thread.newChannel ()
+      mine = Watch.token ()
+      t = Thread.spawn (\(u : ()) -> worker h req answers tokens)
+      g = Thread.spawn (\(u : ()) -> guard mine (Thread.receive tokens) answers t)
+      got = Thread.receive answers
+      c = Thread.cancel g
+      d = Watch.release mine
   in case got of
     Answer.Gave resp -> resp
     Answer.Failed ->
-      let
-        u =
-          Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed in its handler")
+      let u =
+            Log.error (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " failed in its handler")
       in internalError ()
 
 -- The isolated handler's thread: it says which token it is watched by, then
@@ -83,13 +80,11 @@ worker
   -> Channel (Maybe Int)
   -> () ! Runtime
 worker h req answers tokens =
-  let
-    u = Thread.send tokens (Watch.token ())
+  let u = Thread.send tokens (Watch.token ())
   in handle Thread.send answers (Answer.Gave (h req)) with
     return x -> x
     abort m k ->
-      let
-        w = putErr ("an isolated handler gave up: " ++ m ++ "\n")
+      let w = putErr ("an isolated handler gave up: " ++ m ++ "\n")
       in Thread.send answers Answer.Failed
 
 -- Watching both: the request's thread, which `parent` belongs to, whose end
@@ -124,12 +119,11 @@ limitBody most h req
 @pub
 logRequests : (Request -> Response ! {Log, Time | e}) -> Request -> Response ! {Log, Time | e}
 logRequests h req =
-  let
-    began = monotonic ()
-    resp = h req
-    took = monotonic () - began
-    u =
-      Log.info (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " " ++ showInt (responseStatus resp) ++ " " ++ Time.formatNanos took)
+  let began = monotonic ()
+      resp = h req
+      took = monotonic () - began
+      u =
+        Log.info (clean (requestMethod req) ++ " " ++ clean (requestPath req) ++ " " ++ showInt (responseStatus resp) ++ " " ++ Time.formatNanos took)
   in resp
 
 -- `h`, saying how long it took in a `Server-Timing` header, which a
@@ -137,10 +131,9 @@ logRequests h req =
 @pub
 timing : (Request -> Response ! {Time | e}) -> Request -> Response ! {Time | e}
 timing h req =
-  let
-    began = monotonic ()
-    resp = h req
-    micros = (monotonic () - began) / 1000
+  let began = monotonic ()
+      resp = h req
+      micros = (monotonic () - began) / 1000
   in withHeader "Server-Timing" ("app;dur=" ++ showInt (micros / 1000) ++ "." ++ pad3 (micros % 1000)) resp
 
 pad3 : Int -> String
@@ -258,8 +251,7 @@ cors c h req =
   case header "Origin" req of
     Nothing -> h req
     Just origin ->
-      let
-        allowed = allowedOrigin c origin
+      let allowed = allowedOrigin c origin
       in if requestMethod req == "OPTIONS" and M.isJust (header "Access-Control-Request-Method" req)
         then (case allowed of
           Nothing -> withHeader "Vary" "Origin" (status 204)
@@ -277,9 +269,8 @@ preflight c o =
 
 allowing : Cors -> String -> Response -> Response
 allowing c o r =
-  let
-    withOrigin = setHeader "Access-Control-Allow-Origin" o r
-    varied = if o == "*" then withOrigin else withHeader "Vary" "Origin" withOrigin
+  let withOrigin = setHeader "Access-Control-Allow-Origin" o r
+      varied = if o == "*" then withOrigin else withHeader "Vary" "Origin" withOrigin
   in if c.corsCredentials
     then setHeader "Access-Control-Allow-Credentials" "true" varied
     else varied

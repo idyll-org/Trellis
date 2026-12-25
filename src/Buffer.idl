@@ -18,8 +18,7 @@ joinBytes : Vector (Array UInt8) -> Array UInt8
 joinBytes parts
   | V.len parts == 1 = V.getOr bytesEmpty parts 0
   | otherwise =
-    let
-      total = V.foldl (\(n : Int) (p : Array UInt8) -> n + bytesLength p) 0 parts
+    let total = V.foldl (\(n : Int) (p : Array UInt8) -> n + bytesLength p) 0 parts
     in St.freeze (copyParts parts 0 0 (St.newArray total (toUInt8 0)))
 
 -- `out` with the parts of `parts` from the `k`th written from `at`.
@@ -28,8 +27,7 @@ copyParts : Vector (Array UInt8) -> Int -> Int -> StArray UInt8 -> StArray UInt8
 copyParts parts k at out
   | k >= V.len parts = out
   | otherwise =
-    let
-      p = V.getOr bytesEmpty parts k
+    let p = V.getOr bytesEmpty parts k
     in copyParts parts (k + 1) (at + bytesLength p) (copyInto p 0 at out)
 
 @terminating

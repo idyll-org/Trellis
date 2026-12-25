@@ -135,16 +135,14 @@ setHeader name value r = withHeader name value (withoutHeader name r)
 @pub
 withoutHeader : String -> Response -> Response
 withoutHeader name r =
-  let
-    want = S.toLower name
+  let want = S.toLower name
   in { r | headers = V.filter (\(h : (String, String)) -> S.toLower (fst h) != want) r.headers }
 
 -- The first header of `r` called `name`, whatever its case.
 @pub
 responseHeader : String -> Response -> Maybe String
 responseHeader name r =
-  let
-    want = S.toLower name
+  let want = S.toLower name
   in M.map snd (V.find (\(h : (String, String)) -> S.toLower (fst h) == want) r.headers)
 
 -- A fixed body's bytes; a streamed one's are not known until it is sent, and
@@ -238,19 +236,18 @@ withSameSite s c = { c | sameSite = s }
 @pub
 cookieHeader : Cookie -> String
 cookieHeader c =
-  let
-    parts =
-      V.concat (V.fromList #[
-        V.singleton (Url.encode c.cookieName ++ "=" ++ Url.encode c.cookieValue),
-        maybeAttr "Path=" (M.map attribute c.cookiePath),
-        maybeAttr "Domain=" (M.map attribute c.cookieDomain),
-        maybeAttr "Max-Age=" (M.map (\(n : Int) -> showInt (max 0 n)) c.cookieMaxAge),
-        (if c.secure or c.sameSite == SameSite.NoRestriction
-          then V.singleton "Secure"
-          else V.empty),
-        (if c.httpOnly then V.singleton "HttpOnly" else V.empty),
-        V.singleton (sameSiteText c.sameSite)
-      ])
+  let parts =
+        V.concat (V.fromList #[
+          V.singleton (Url.encode c.cookieName ++ "=" ++ Url.encode c.cookieValue),
+          maybeAttr "Path=" (M.map attribute c.cookiePath),
+          maybeAttr "Domain=" (M.map attribute c.cookieDomain),
+          maybeAttr "Max-Age=" (M.map (\(n : Int) -> showInt (max 0 n)) c.cookieMaxAge),
+          (if c.secure or c.sameSite == SameSite.NoRestriction
+            then V.singleton "Secure"
+            else V.empty),
+          (if c.httpOnly then V.singleton "HttpOnly" else V.empty),
+          V.singleton (sameSiteText c.sameSite)
+        ])
   in S.join "; " (V.toList parts)
 
 maybeAttr : String -> Maybe String -> Vector String

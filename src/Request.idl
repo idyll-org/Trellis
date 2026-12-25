@@ -198,8 +198,7 @@ cookiesOf h
 
 cookieOf : String -> Vector (String, String)
 cookieOf part =
-  let
-    p = S.trim part
+  let p = S.trim part
   in case S.indexOf "=" p of
     Just i ->
       V.singleton (S.trim (S.take p i), S.drop p (i + 1) |> S.trim |> unquote |> Url.decodeSegment)
@@ -228,8 +227,7 @@ bodyText r = bytesToString r.body
 @pub
 form : Request -> Result String (Vector (String, String))
 form r =
-  let
-    t = contentType r
+  let t = contentType r
   in if t != "application/x-www-form-urlencoded"
     then Err ("expected a form (Content-Type: application/x-www-form-urlencoded), not `" ++ shown t ++ "`")
     else Ok (Url.pairs (bodyText r))
@@ -281,8 +279,7 @@ nesting : Array UInt8 -> Int -> Int -> Int -> Bool -> Int -> Int
 nesting b i depth deepest inString most
   | i >= bytesLength b or deepest > most = deepest
   | otherwise =
-    let
-      c = byteAt b i
+    let c = byteAt b i
     in if inString
       then (if c == 92
         then nesting b (i + 2) depth deepest True most
