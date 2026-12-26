@@ -36,23 +36,13 @@
 -- Everything is re-exported here, so `use Trellis.*` is all most programs
 -- need.
 
-@pub
-use Trellis.Request.*
-@pub
-use Trellis.Response.*
-@pub
-use Trellis.Response.Body.*
-@pub
-use Trellis.Response.SameSite.*
-@pub
-use Trellis.Halt.*
-@pub
-use Trellis.Router.*
-@pub
-use Trellis.Router.Outcome.*
-@pub
-use Trellis.Middleware.*
-@pub
-use Trellis.Static (serveDir, serveFile, safeParts)
-@pub
-use Trellis.Server.*
+@pub use Trellis.Request.*
+@pub use Trellis.Response.*
+@pub use Trellis.Response.Body.*
+@pub use Trellis.Response.SameSite.*
+@pub use Trellis.Halt.*
+@pub use Trellis.Router.*
+@pub use Trellis.Router.Outcome.*
+@pub use Trellis.Middleware.*
+@pub use Trellis.Static (serveDir, serveFile, safeParts)
+@pub use Trellis.Server.*

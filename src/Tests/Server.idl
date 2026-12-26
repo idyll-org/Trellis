@@ -260,7 +260,7 @@ aChunkSizeLineIsRfc9112s u =
             "5;a=\"open",
             "5;a b",
             "5,a",
-            "5;a=b" ++ bytesToString #[toUInt8 1; ],
+            "5;a=b" ++ bytesToString #[toUInt8 1;],
             "5;" ++ repeat "a" 300
           ]
         refused =
