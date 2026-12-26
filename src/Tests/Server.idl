@@ -71,7 +71,7 @@ httpStatus : Http.Response -> Int
 httpStatus (Http.Response.Response st hs b) = st
 
 small : Config
-small = withTimeout 5000 (withMaxHead 1024 (withMaxBody 64 defaults))
+small = defaults |> withMaxBody 64 |> withMaxHead 1024 |> withTimeout 5000
 
 echo : Request -> Response
 echo r =
@@ -98,7 +98,7 @@ aRequestIsAnswered u =
       Ok resp ->
         let a = assertEq (httpStatus resp) 200 "200"
             b = assertEq (Http.bodyText resp) "POST /a%20b x=1 hello" "the body"
-            c = assert (M.isJust (Http.header "date" (Http.responseHeaders resp))) "a Date"
+            c = assert (resp |> Http.responseHeaders |> Http.header "date" |> M.isJust) "a Date"
         in assert (S.startsWith "127.0.0.1" (M.withDefault "" (Http.header "x-remote" (Http.responseHeaders resp)))) "the client's address")
 
 echoJson : Request -> Response
@@ -475,7 +475,7 @@ aThrowUnderRecoverAndLoggingLeavesTheServerServing u =
 -- --- large and slow ----------------------------------------------------------
 
 roomy : Config
-roomy = withTimeout 5000 (withMaxHead 1024 (withMaxBody 200000 defaults))
+roomy = defaults |> withMaxBody 200000 |> withMaxHead 1024 |> withTimeout 5000
 
 sized : Request -> Response
 sized r =
@@ -499,7 +499,7 @@ aBodyOfManySmallChunksIsReadInTime u =
     in assert (S.endsWith "POST /c 30000" (exchange p raw)) "thirty thousand chunks")
 
 hostOf : Request -> Response
-hostOf r = text 200 (M.withDefault "none" (header "Host" r))
+hostOf r = r |> header "Host" |> M.withDefault "none" |> text 200
 
 @test
 aWholeUrlsAuthorityIsTheHost : () -> () ! Eff
