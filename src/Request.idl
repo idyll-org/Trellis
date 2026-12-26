@@ -194,7 +194,7 @@ cookies r = V.concatMap cookiesOf r.headers
 cookiesOf : (String, String) -> Vector (String, String)
 cookiesOf h
   | S.toLower (fst h) != "cookie" = V.empty
-  | otherwise = V.concatMap cookieOf (V.fromList (S.split ";" (snd h)))
+  | otherwise = h |> snd |> S.split ";" |> V.fromList |> V.concatMap cookieOf
 
 cookieOf : String -> Vector (String, String)
 cookieOf part =
