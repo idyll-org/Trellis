@@ -37,6 +37,9 @@ jobs:
       - name: Format
         run: idyll fmt --check .
 
+      - name: Lint
+        run: idyll lint --deny pipe .
+
       - name: Test (Glade)
         run: idyll test
       - name: Test (Silo)
