@@ -37,8 +37,9 @@ jobs:
       - name: Format
         run: idyll fmt --check .
 
+      # A lint warning fails CI as an unformatted file does; `idyll lint --fix` makes the safe fixes
       - name: Lint
-        run: idyll lint --deny pipe .
+        run: idyll lint --deny warnings .
 
       - name: Test (Glade)
         run: idyll test

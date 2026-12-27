@@ -856,6 +856,9 @@ headLines headers =
 
 -- `r`, answering `method` from a client of HTTP/1.0 if `old`, to `s`.
 -- Whether the connection can be kept after.
+-- Its `if` chain sits in a `case` branch with a comment inside it, where
+-- guards would need a helper of their own.
+@allow("guards")
 writeResponse : Stream -> String -> Bool -> Response -> Bool -> Result String Bool ! Eff
 writeResponse s method old r keep =
   let resp = safe r
