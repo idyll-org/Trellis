@@ -50,3 +50,4 @@
 @pub use Trellis.Derive (ToSchema)
 @pub use Trellis.Operation (Operation, Parameter, Reply)
 @pub use Trellis.OpenApi.*
+@pub use Trellis.Swagger.*

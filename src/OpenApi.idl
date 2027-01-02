@@ -20,7 +20,7 @@
 -- captures before their parameters. What the pattern can't say, the
 -- builders do: `summary`, `describe`, `tag`, `operationId`, `query`,
 -- `accepts` (a JSON body), `returns` (an answer with a JSON body),
--- `responds` (one without) and `hidden`. Each is a function from a route to
+-- `responds` (one without), `fails` (a `jsonError`) and `hidden`. Each is a function from a route to
 -- a route, so it goes after the route with `|>`, and said of a group it is
 -- said of every route in it. An operation that says nothing of its answers
 -- is documented as answering `200`.
@@ -37,11 +37,13 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Bool (not)
+use Std.Char as C
+use Std.Collections.List as L
 use Std.Tuple (fst, snd)
 use Std.Http (reason)
 use Trellis.Router (Route, mapOperations)
 use Trellis.Operation (Operation, Parameter, Reply)
-use Trellis.Schema (Schema, ToSchema, schemaOf, schemaJson, components)
+use Trellis.Schema (Schema, ToSchema, schemaOf, schemaJson, components, named, object)
 
 -- --- saying more about a route -------------------------------------------------
 
@@ -60,7 +62,9 @@ describe s = mapOperations (\(o : Operation) -> { o | description = s })
 tag : String -> Route e -> Route e
 tag t = mapOperations (\(o : Operation) -> { o | tags = V.pushBack o.tags t })
 
--- The operation's name, which clients generated from the document use.
+-- The operation's name, which clients generated from the document use. One
+-- that is not given one is named for its method and path: `getApiNotesId`
+-- for `GET /api/notes/{id}`.
 @pub
 operationId : String -> Route e -> Route e
 operationId name = mapOperations (\(o : Operation) -> { o | operationId = name })
@@ -101,6 +105,16 @@ returns code about =
 @pub
 responds : Int -> String -> Route e -> Route e
 responds code about = replying (Reply { code = code, replyAbout = about, content = Nothing })
+
+-- An answer `jsonError` makes: status `code`, and a body `{"error": "..."}`.
+@pub
+fails : Int -> String -> Route e -> Route e
+fails code about = replying (Reply { code = code, replyAbout = about, content = Just errorSchema })
+
+-- `{"error": "..."}`, the component `Error`.
+@pub
+errorSchema : Schema
+errorSchema = named "Error" (\(u : ()) -> object (V.singleton ("error", schemaOf {String})))
 
 replying : Reply -> Route e -> Route e
 replying r = mapOperations (\(o : Operation) -> { o | replies = V.pushBack o.replies r })
@@ -190,11 +204,37 @@ operationJson o =
         V.empty
           |> withText "summary" o.summary
           |> withText "description" o.description
-          |> withText "operationId" o.operationId
+          |> withText "operationId" (idOf o)
           |> withTags o.tags
           |> withParams o.params
           |> withBody o.body
   in (o.method, J.jObject (V.pushBack kvs ("responses", J.jObject (repliesOf o.replies))))
+
+-- The operation's id: the one it was given, or its method and the words of
+-- its path, `getApiNotesId` for `GET /api/notes/{id}`.
+idOf : Operation -> String
+idOf o
+  | S.isEmpty o.operationId =
+    o.method ++ S.concatAll (L.map capitalised (words (S.chars o.path) Nil Nil))
+  | otherwise = o.operationId
+
+-- The runs of letters and digits in `cs`, in order.
+@terminating
+words : List Char -> List Char -> List String -> List String
+words Nil w acc = L.reverse (flush w acc)
+words (c :: cs) w acc
+  | C.isAlphaNum c = words cs (c :: w) acc
+  | otherwise = words cs Nil (flush w acc)
+
+flush : List Char -> List String -> List String
+flush Nil acc = acc
+flush w acc = S.fromChars (L.reverse w) :: acc
+
+capitalised : String -> String
+capitalised w =
+  case S.chars w of
+    c :: cs -> S.fromChars (C.toUpper c :: cs)
+    Nil -> w
 
 withTags : Vector String -> Vector (String, Json) -> Vector (String, Json)
 withTags ts kvs

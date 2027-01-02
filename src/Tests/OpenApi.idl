@@ -104,6 +104,14 @@ parametersAndBodies u =
     "a body"
 
 @test
+anOperationIsNamedForItsPath : () -> () ! Test
+anOperationIsNamedForItsPath u =
+  let a =
+        assertEq (at ("paths" :: "/notes/{id}" :: "get" :: "operationId" :: Nil)) "\"getNotesId\"" "named for its path"
+      d = openApi (info "x" "1") (V.singleton (get "/" ok |> operationId "home"))
+  in assertEq (M.map J.render (M.andThen (J.get "operationId") (M.andThen (J.get "get") (M.andThen (J.get "/") (J.get "paths" d))))) (Just "\"home\"") "or given one"
+
+@test
 namedTypesAreComponents : () -> () ! Test
 namedTypesAreComponents u =
   assertEq

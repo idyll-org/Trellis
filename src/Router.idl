@@ -158,6 +158,14 @@ withGot got req =
 route : String -> String -> (Request -> Response ! {Halt Response | e}) -> Route e
 route method pattern h =
   let (path, params) = pathOf pattern
+  in routeOf (V.singleton (operation (S.toLower method) path params)) (routeBy method (piecesOf pattern) (halting h))
+
+-- A route as `route` makes one, for a handler that never stops early
+-- (`Trellis.Halt`), so that it can be made for routes of any effects.
+@pub
+plainRoute : String -> String -> (Request -> Response ! e) -> Route e
+plainRoute method pattern h =
+  let (path, params) = pathOf pattern
   in routeOf (V.singleton (operation (S.toLower method) path params)) (routeBy method (piecesOf pattern) h)
 
 -- `pattern` as OpenAPI writes a path (`/users/{id}`), and its captures as
@@ -197,7 +205,7 @@ pathParam name schema =
 routeBy
    : String
   -> Vector Piece
-  -> (Request -> Response ! {Halt Response | e})
+  -> (Request -> Response ! e)
   -> Request
   -> Vector String
   -> Outcome ! e
@@ -207,9 +215,9 @@ routeBy method pieces h req segs =
     Just found ->
       let m = requestMethod req
       in if m == method
-        then Outcome.Answered (halting h (withGot (fst found) req))
+        then Outcome.Answered (h (withGot (fst found) req))
         else if method == "GET" and m == "HEAD"
-          then Outcome.Answered (halting h (withGot (fst found) req))
+          then Outcome.Answered (h (withGot (fst found) req))
           else if method == "GET"
             then Outcome.Refused (V.fromList #["GET", "HEAD"])
             else Outcome.Refused (V.singleton method)

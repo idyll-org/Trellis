@@ -8,6 +8,8 @@
 --   GET    /api/notes/:id        one
 --   DELETE /api/notes/:id        gone
 --   GET    /api/stats            how many requests have been answered
+--   GET    /swagger/             Swagger UI, to read and try all of the above
+--   GET    /openapi.json         the API's OpenAPI document, which it reads
 --   GET    /...                  the files in `public/`
 --
 -- What it shows: the handlers name an effect of the application's own,
@@ -15,6 +17,10 @@
 -- from a `TVar`, which every connection's thread shares. A second `TVar`
 -- counts requests, from a middleware written here. `PORT` says where to
 -- listen.
+--
+-- Each route says what it takes and answers (`summary`, `accepts`,
+-- `returns`, `fails`), and the records it sends derive `ToSchema`, so the
+-- document is written from the routes themselves.
 --
 -- There is no `cors`: the page is served from the same origin as the API,
 -- and no other site's page has any business adding or removing notes.
@@ -35,7 +41,16 @@ use Std.Tuple (fst, snd)
 
 -- --- the store -----------------------------------------------------------------
 
-record Note = { noteId : Int, words : String }
+@derive(ToSchema)
+record Note = { id : Int, text : String }
+
+-- What a new note is made from: the body of `POST /api/notes`.
+@derive(ToSchema)
+record NewNote = { text : String }
+
+-- What `GET /api/stats` answers.
+@derive(ToSchema)
+record Stats = { requests : Int }
 
 record Db = { next : Int, notes : Vector Note }
 
@@ -60,27 +75,27 @@ withStore db h req =
     allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
     addNote words k -> k (atomically (\(v : ()) -> adding db words))
     findNote id k ->
-      k (atomically (\(v : ()) -> V.find (\(n : Note) -> n.noteId == id) (Db.notes (readTVar db))))
+      k (atomically (\(v : ()) -> db |> readTVar |> Db.notes |> V.find (\(n : Note) -> n.id == id)))
     removeNote id k -> k (atomically (\(v : ()) -> removing db id))
 
 adding : TVar Db -> String -> Note ! Stm
 adding db words =
   let d = readTVar db
-      note = Note { noteId = d.next, words = words }
+      note = Note { id = d.next, text = words }
       u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
   in note
 
 removing : TVar Db -> Int -> Bool ! Stm
 removing db id =
   let d = readTVar db
-      kept = V.filter (\(n : Note) -> n.noteId != id) d.notes
+      kept = V.filter (\(n : Note) -> n.id != id) d.notes
       u = writeTVar db (Db { next = d.next, notes = kept })
   in V.len kept != V.len d.notes
 
 -- --- the handlers --------------------------------------------------------------
 
 noteJson : Note -> Json
-noteJson n = J.jObject (V.fromList #[("id", J.jInt n.noteId), ("text", J.jString n.words)])
+noteJson n = J.jObject (V.fromList #[("id", J.jInt n.id), ("text", J.jString n.text)])
 
 list : Request -> Response ! {Store Note | e}
 list r = allNotes () |> V.map noteJson |> J.jArray |> json 200
@@ -93,7 +108,7 @@ create r =
   in if S.isEmpty (S.trim words)
     then jsonError 422 "a note needs some text"
     else let note = addNote words
-         in setHeader "Location" ("/api/notes/" ++ showInt note.noteId) (json 201 (noteJson note))
+         in setHeader "Location" ("/api/notes/" ++ showInt note.id) (json 201 (noteJson note))
 
 one : Request -> Response ! {Store Note, Halt Response | e}
 one r =
@@ -122,20 +137,37 @@ stats hits r = json 200 (J.jObject (V.singleton ("requests", J.jInt (readTVarIO 
 
 -- --- the application -----------------------------------------------------------
 
+-- What the API's document says of it: Swagger UI is at /swagger/.
+notesApi : ApiInfo
+notesApi = withAbout "Notes, kept in memory while the server runs." (info "Notes" "1.0.0")
+
 -- Everything but the server: what the tests below call without a socket.
 app : TVar Db -> TVar Int -> String -> Request -> Response ! Eff
 app db hits public req =
   let routes =
-        router (V.fromList #[
+        router (swagger notesApi (V.fromList #[
           group "/api" (V.fromList #[
-            Router.get "/notes" list,
-            post "/notes" create,
-            Router.get "/notes/:id:int" one,
-            delete "/notes/:id:int" remove,
-            Router.get "/stats" (stats hits)
-          ]),
-          Router.get "/*" (serveDir public)
-        ])
+            Router.get "/notes" list |> summary "Every note" |> returns {Vector Note} 200 "The notes, oldest first",
+            post "/notes" create
+              |> summary "Add a note"
+              |> accepts {NewNote} "What the note says"
+              |> returns {Note} 201 "The note, and its address in `Location`"
+              |> fails 400 "The body is not JSON"
+              |> fails 422 "The note says nothing",
+            Router.get "/notes/:id:int" one
+              |> summary "One note"
+              |> returns {Note} 200 "The note"
+              |> fails 404 "There is no such note",
+            delete "/notes/:id:int" remove
+              |> summary "Remove a note"
+              |> responds 204 "Removed"
+              |> fails 404 "There is no such note"
+          ])
+            |> tag "notes",
+          group "/api" (V.singleton (Router.get "/stats" (stats hits) |> summary "How many requests have been answered" |> returns {Stats} 200 "The count"))
+            |> tag "stats",
+          Router.get "/*" (serveDir public) |> hidden
+        ]))
   in logRequests (timing (securityHeaders (recover (counting hits (withStore db routes))))) req
 
 main : () -> () ! Eff
@@ -177,6 +209,23 @@ aBadNoteIsAnsweredWithWhy u =
       a = assertEq (fst (call h (posting "{\"text\": 5}"))) 422 "not text"
       b = assertEq (fst (call h (posting "{"))) 400 "not JSON"
   in assertEq (fst (call h (request "PUT" "/api/notes/1"))) 405 "no such method"
+
+@test
+theApiIsDocumented : () -> () ! Eff
+theApiIsDocumented u =
+  let h = app (fresh ()) (newTVarIO 0) "public"
+      (code, body) = call h (request "GET" "/openapi.json")
+      doc = M.withDefault (J.jNull ()) (Std.Result.toMaybe (J.parse body))
+      schemas = M.andThen (J.get "schemas") (J.get "components" doc)
+      a = assertEq code 200 "served"
+      b =
+        assertEq
+          (M.map J.render (M.andThen (J.get "Note") schemas))
+          (Just "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"text\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}")
+          "Note, derived"
+      c =
+        assertEq (M.isJust (M.andThen (J.get "/{path}") (J.get "paths" doc))) False "the files are not in it"
+  in assertEq (fst (call h (request "GET" "/swagger/"))) 200 "Swagger UI"
 
 @test
 requestsAreCounted : () -> () ! Eff

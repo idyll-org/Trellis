@@ -1,0 +1,113 @@
+-- Trellis.Swagger: the OpenAPI document of an application's routes, and
+-- Swagger UI over it, as routes of their own.
+--
+--   let routes = V.fromList #[get "/api/notes" list |> returns {Vector Note} 200 "The notes", ...]
+--   in serve defaults (securityHeaders (router (swagger (info "Notes" "1.0.0") routes)))
+--
+-- `swagger` adds, before `routes`:
+--
+--   GET /openapi.json    the document (`Trellis.OpenApi`)
+--   GET /swagger         Swagger UI: try any operation from the page
+--
+-- and `swaggerAt` puts them elsewhere. The page's script and style are
+-- Swagger UI 5.36.0 (swagger-ui-dist, Apache-2.0: `assets/swagger-ui/`),
+-- embedded in the program, so nothing is fetched from anywhere but the
+-- server itself. The page's answers carry a `Content-Security-Policy` of
+-- their own, the one `securityHeaders` sets but for the inline styles and
+-- `data:` images Swagger UI uses, so it works behind `securityHeaders`.
+-- None of these routes is in the document.
+--
+-- The document describes an API: an application that should not publish
+-- its own, in production say, leaves `swagger` out there.
+
+use Std.Json as J
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Collections.Array (Array)
+use Std.Bytes (stringToBytes)
+use Trellis.Request (Request)
+use Trellis.Response (Response, bytes, respond, redirect, setHeader)
+use Trellis.Router (Route, plainRoute)
+use Trellis.OpenApi (ApiInfo, openApi, hidden)
+
+-- The document at `/openapi.json` and Swagger UI at `/swagger`, then `routes`.
+@pub
+swagger : ApiInfo -> Vector (Route e) -> Vector (Route e)
+swagger = swaggerAt "/swagger" "/openapi.json"
+
+-- The same, Swagger UI at `page` (`/docs`) and the document at `document`
+-- (`/api/openapi.json`). Neither may end in `/`.
+@pub
+swaggerAt : String -> String -> ApiInfo -> Vector (Route e) -> Vector (Route e)
+swaggerAt page document i routes =
+  let doc = stringToBytes (J.render (openApi i routes))
+      index = stringToBytes (indexHtml i.title document)
+      ours =
+        V.fromList #[
+          plainRoute "GET" document (\(r : Request) -> bytes 200 "application/json" doc),
+          plainRoute "GET" page (\(r : Request) -> redirect (page ++ "/")),
+          plainRoute "GET" (page ++ "/") (\(r : Request) ->
+            page200 "text/html; charset=utf-8" index),
+          plainRoute "GET" (page ++ "/trellis-init.js") (\(r : Request) ->
+            asset "text/javascript; charset=utf-8" initJs),
+          plainRoute "GET" (page ++ "/swagger-ui.css") (\(r : Request) ->
+            asset "text/css; charset=utf-8" css),
+          plainRoute "GET" (page ++ "/swagger-ui-bundle.js") (\(r : Request) ->
+            asset "text/javascript; charset=utf-8" bundle)
+        ]
+  in V.append (V.map hidden ours) routes
+
+-- What the page may load: itself, Swagger UI's inline styles and `data:`
+-- images, and calls to this server.
+@pub
+swaggerPolicy : String
+swaggerPolicy =
+  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+
+page200 : String -> Array UInt8 -> Response
+page200 contentType body =
+  setHeader "Content-Security-Policy" swaggerPolicy (bytes 200 contentType body)
+
+-- A file of Swagger UI's: kept by the browser for a day.
+asset : String -> Array UInt8 -> Response
+asset contentType body =
+  setHeader "Cache-Control" "public, max-age=86400" (page200 contentType body)
+
+indexHtml : String -> String -> String
+indexHtml title document =
+  S.concatAll #[
+    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n",
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+    "<title>",
+    escaped title,
+    " - Swagger UI</title>\n<link rel=\"stylesheet\" href=\"swagger-ui.css\">\n</head>\n<body>\n",
+    "<div id=\"swagger-ui\" data-url=\"",
+    escaped document,
+    "\"></div>\n<script src=\"swagger-ui-bundle.js\"></script>\n",
+    "<script src=\"trellis-init.js\"></script>\n</body>\n</html>\n"
+  ]
+
+-- `s`, safe in HTML's text and in a quoted attribute.
+escaped : String -> String
+escaped = S.chars >> L.map escapedChar >> S.concatAll
+
+escapedChar : Char -> String
+escapedChar c
+  | c == '&' = "&amp;"
+  | c == '<' = "&lt;"
+  | c == '>' = "&gt;"
+  | c == '"' = "&quot;"
+  | otherwise = S.fromChars (c :: Nil)
+
+-- --- Swagger UI 5.36.0, embedded ---------------------------------------------------
+
+bundle : Array UInt8
+bundle = stringToBytes (includeStr "../assets/swagger-ui/swagger-ui-bundle.js")
+
+css : Array UInt8
+css = stringToBytes (includeStr "../assets/swagger-ui/swagger-ui.css")
+
+initJs : Array UInt8
+initJs = stringToBytes (includeStr "../assets/swagger-ui/trellis-init.js")
