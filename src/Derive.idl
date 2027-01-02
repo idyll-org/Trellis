@@ -1,0 +1,71 @@
+-- Trellis.Derive: `@derive(ToSchema)`, which writes a type's `ToSchema`
+-- instance (`Trellis.Schema`) from its declaration.
+--
+--   use Trellis (ToSchema)
+--
+--   @derive(ToSchema)
+--   record Note = { id : Int, text : String, due : Maybe String }
+--
+--   @derive(ToSchema)
+--   data Colour = Red | Green | Blue
+--
+-- A record is an object with a property for each field, in order, each
+-- described by its own type's `ToSchema`; a field that is a `Maybe` may be
+-- left out. A data type whose constructors have no fields is one of their
+-- names, as a string. Either is a component of the document under the
+-- type's name. Anything else -- a constructor with fields, a type with
+-- parameters -- is refused, with a message that says to write the instance.
+
+use Std.Elab
+use Std.String as S
+use Std.Collections.List as L
+
+-- `ToSchema`'s instance for `d`.
+@pub
+@derive_macro(ToSchema)
+deriveSchema : Data -> List Decl ! Elab
+deriveSchema d =
+  let name = dataName d
+      schema = schemaFor name (dataParams d) (dataCtors d)
+  in Decl.Source (instanceFor name schema) :: Nil
+
+-- The instance, around the schema's expression.
+instanceFor : String -> String -> String
+instanceFor name schema =
+  "instance Trellis.Schema.ToSchema " ++ name ++ " where\n  schemaOf = Trellis.Schema.named " ++ quoted name
+    ++ " (\\(u : ()) -> " ++ schema ++ ")\n"
+
+-- The schema of a type with these parameters and constructors, as source.
+schemaFor : String -> List Param -> List Ctor -> String ! Elab
+schemaFor name (p :: ps) ctors = fail (name ++ " has parameters: " ++ byHand name)
+schemaFor name Nil (Ctor.Sig attrs c ty :: Nil) = objectOf (fieldsOf ty)
+schemaFor name Nil ctors
+  | L.all hasNoFields ctors =
+    "Trellis.Schema.enumOf (Std.Collections.Vector.fromList #[" ++ S.join ", " (L.map (ctorName >> quoted) ctors) ++ "])"
+  | otherwise = fail (name ++ "'s constructors have fields: " ++ byHand name)
+
+byHand : String -> String
+byHand name =
+  "write `instance Trellis.Schema.ToSchema " ++ name
+    ++ "` by hand, with `object`, `named` and `enumOf`"
+
+hasNoFields : Ctor -> Bool
+hasNoFields (Ctor attrs c fields) = L.isEmpty fields
+hasNoFields (Ctor.Sig attrs c ty) = L.isEmpty (ctorFields (Ctor.Sig attrs c ty))
+
+-- A record's fields: each named arrow's name and type.
+@terminating
+fieldsOf : Term -> List (String, Term)
+fieldsOf (Term.Pi (Just n) Icit.Explicit g dom cod) = (n, dom) :: fieldsOf cod
+fieldsOf (Term.Pi b icit g dom cod) = fieldsOf cod
+fieldsOf t = Nil
+
+objectOf : List (String, Term) -> String
+objectOf fields =
+  "Trellis.Schema.object (Std.Collections.Vector.fromList #[" ++ S.join ", " (L.map fieldOf fields) ++ "])"
+
+fieldOf : (String, Term) -> String
+fieldOf (n, ty) = "(" ++ quoted n ++ ", Trellis.Schema.schemaOf {" ++ renderTerm ty ++ "})"
+
+quoted : String -> String
+quoted = Lit.Str >> renderLit

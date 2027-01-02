@@ -26,21 +26,21 @@ effect Halt (r : Type) where
 stop : {a : Type} -> Response -> a ! {Halt Response | e}
 stop r = halt r
 
--- What `m` holds, or else answer `otherwise`.
+-- What `m` holds, or else answer `fallback`.
 @pub
 need : {a : Type} -> Response -> Maybe a -> a ! {Halt Response | e}
-need otherwise m =
+need fallback m =
   case m of
     Just x -> x
-    Nothing -> halt otherwise
+    Nothing -> halt fallback
 
--- What `r` holds, or else answer what `otherwise` makes of why not.
+-- What `r` holds, or else answer what `fallback` makes of why not.
 @pub
 needOk : {a : Type} -> (String -> Response) -> Result String a -> a ! {Halt Response | e}
-needOk otherwise r =
+needOk fallback r =
   case r of
     Ok x -> x
-    Err why -> halt (otherwise why)
+    Err why -> halt (fallback why)
 
 -- `h`, with any response it stops with as its answer.
 @pub

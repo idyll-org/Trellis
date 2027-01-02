@@ -1,0 +1,43 @@
+-- Schemas: Std's types, objects and their required fields, components.
+
+use Std.Test (assertEq)
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Tuple (fst)
+use Trellis.Schema.*
+
+rendered : Schema -> String
+rendered = schemaJson >> J.render
+
+@test
+stdTypesHaveSchemas : () -> () ! Test
+stdTypesHaveSchemas u =
+  let a = assertEq (rendered (schemaOf {Int})) "{\"type\":\"integer\",\"format\":\"int64\"}" "Int"
+      b =
+        assertEq (rendered (schemaOf {Vector String})) "{\"type\":\"array\",\"items\":{\"type\":\"string\"}}" "Vector"
+  in assertEq
+    (rendered (schemaOf {Maybe Bool}))
+    "{\"anyOf\":[{\"type\":\"boolean\"},{\"type\":\"null\"}]}"
+    "Maybe"
+
+@test
+aMaybeFieldIsNotRequired : () -> () ! Test
+aMaybeFieldIsNotRequired u =
+  let s = object (V.fromList #[("id", schemaOf {Int}), ("due", schemaOf {Maybe String})])
+  in assertEq (J.get "required" (schemaJson s)) (Just (J.jArray (V.singleton (J.jString "id")))) "required"
+
+-- A tree whose children are trees.
+@terminating
+tree : Schema
+tree =
+  named "Tree" (\(u : ()) ->
+    object (V.fromList #[("label", schemaOf {String}), ("children", Schema.ArrayOf tree)]))
+
+@test
+aNamedTypeIsOneComponentAndRefs : () -> () ! Test
+aNamedTypeIsOneComponentAndRefs u =
+  let a = assertEq (rendered tree) "{\"$ref\":\"#/components/schemas/Tree\"}" "a ref"
+      cs = components (V.fromList #[tree, Schema.ArrayOf tree])
+  in assertEq (V.map fst cs) (V.singleton "Tree") "one component"

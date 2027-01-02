@@ -46,3 +46,7 @@
 @pub use Trellis.Middleware.*
 @pub use Trellis.Static (serveDir, serveFile, safeParts)
 @pub use Trellis.Server.*
+@pub use Trellis.Schema.*
+@pub use Trellis.Derive (ToSchema)
+@pub use Trellis.Operation (Operation, Parameter, Reply)
+@pub use Trellis.OpenApi.*

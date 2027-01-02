@@ -11,6 +11,9 @@ use Trellis.Request.*
 use Trellis.Response.*
 use Trellis.Router.*
 use Trellis.Halt (Halt, need, stop)
+use Trellis.Operation (Operation, Parameter)
+use Trellis.Schema (schemaOf, schemaJson)
+use Std.Json as J
 
 vec : {a : Type} -> List a -> Vector a
 vec xs = V.fromList xs
@@ -180,3 +183,35 @@ theRouterRecordsCapturesAsSent u =
   let r = router (vec #[get "/n/:id" shownInt])
       a = assertEq (responseText (r (request "GET" "/n/12"))) "Just(12)" "digits"
   in assertEq (responseText (r (request "GET" "/n/%31%32"))) "None" "escaped digits"
+
+-- --- what routes say about themselves ----------------------------------------
+
+-- Each operation's method and path, and its parameters' names.
+described : Route e -> Vector (String, String, Vector String)
+described r =
+  V.map (\(o : Operation) -> (o.method, o.path, V.map Parameter.paramName o.params)) r.operations
+
+@test
+anOperationComesFromEachRoute : () -> () ! Test
+anOperationComesFromEachRoute u =
+  let r = get "/users/:id:int" (echo "user")
+      a =
+        assertEq (described r) (vec (("get", "/users/{id}", vec ("id" :: Nil)) :: Nil)) "one operation"
+      schemas =
+        V.map (Parameter.paramSchema >> schemaJson >> J.render) (V.concatMap Operation.params r.operations)
+  in assertEq schemas (vec ("{\"type\":\"integer\",\"format\":\"int64\"}" :: Nil)) "an integer"
+
+@test
+aGroupPrefixesItsOperations : () -> () ! Test
+aGroupPrefixesItsOperations u =
+  let g = group "/api/:v" (vec (get "/x/*rest" (echo "x") :: post "/" (echo "y") :: Nil))
+  in assertEq
+    (described g)
+    (vec (("get", "/api/{v}/x/{rest}", vec ("v" :: "rest" :: Nil)) :: ("post", "/api/{v}/", vec ("v" :: Nil)) :: Nil))
+    "under the prefix"
+
+@test
+anyMethodIsNotDocumented : () -> () ! Test
+anyMethodIsNotDocumented u =
+  let a = assertEq (V.len (anyMethod "/x" (echo "x")).operations) 0 "none"
+  in assertEq (described (get "/*" (echo "x"))) (vec (("get", "/{path}", vec ("path" :: Nil)) :: Nil)) "a bare rest"
