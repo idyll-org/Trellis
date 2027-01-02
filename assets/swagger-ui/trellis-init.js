@@ -4,7 +4,8 @@
 window.addEventListener("load", function () {
   var root = document.getElementById("swagger-ui");
   window.ui = SwaggerUIBundle({
-    url: root.getAttribute("data-url"),
+    // relative to the page, so it is found under any prefix; shown as a path
+    url: new URL(root.getAttribute("data-url"), window.location.href).pathname,
     dom_id: "#swagger-ui",
     deepLinking: true,
     presets: [SwaggerUIBundle.presets.apis],
