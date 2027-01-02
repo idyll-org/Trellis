@@ -43,7 +43,7 @@ component name =
     |> M.withDefault "missing"
 
 main : () -> () ! Eff
-main u = putStrLn (J.render doc)
+main u = println (J.render doc)
 
 @test
 aRecordNamingItselfIsOneComponent : () -> () ! Test

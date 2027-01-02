@@ -1,12 +1,12 @@
 -- Building responses, cookies, and what may be sent.
 
-use Std.Test (assertEq, assert, refuteThat)
+use Std.Test (assertEq, assert, refute)
 use Std.Json as J
 use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.List as L
 use Std.Tuple (fst, snd)
-use Std.Bytes (bytesToString)
+use Std.Bytes as Bytes
 use Trellis.Response.*
 
 @test
@@ -61,7 +61,7 @@ aCookieCannotAddAnAttributeOrAHeader u =
   let c =
         withPath (Just "/; Secure\r\nX: 1") (newCookie "a=b; c" "v; Domain=evil.example\r\nSet-Cookie: x=1")
       h = cookieHeader c
-      a = refuteThat (S.contains "\r" h or S.contains "\n" h) "no line break"
+      a = refute (S.contains "\r" h or S.contains "\n" h) "no line break"
       b =
         assertEq (L.filter (\(p : String) ->
           S.startsWith "Domain" (S.trim p)) (S.split ";" h)) Nil "no domain"
@@ -73,13 +73,13 @@ aHeaderWithALineBreakIsRefused : () -> () ! Test
 aHeaderWithALineBreakIsRefused u =
   let a = assert (text 200 "x" |> withHeader "X-Ok" "a\tb" |> checkResponse |> isOk) "a tab"
       b =
-        refuteThat (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
-      c = refuteThat (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
-      nul = bytesToString #[toUInt8 97; toUInt8 0]
-      d = refuteThat (text 200 "x" |> withHeader "X-Nul" nul |> checkResponse |> isOk) "NUL"
-      e = refuteThat (text 200 "x" |> withHeader "Bad Name" "v" |> checkResponse |> isOk) "a space"
-      f = refuteThat (text 200 "x" |> withHeader "" "v" |> checkResponse |> isOk) "no name"
-      g = refuteThat (isOk (checkResponse (status 42))) "a status of two digits"
+        refute (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
+      c = refute (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
+      nul = Bytes.toString #[toUInt8 97; toUInt8 0]
+      d = refute (text 200 "x" |> withHeader "X-Nul" nul |> checkResponse |> isOk) "NUL"
+      e = refute (text 200 "x" |> withHeader "Bad Name" "v" |> checkResponse |> isOk) "a space"
+      f = refute (text 200 "x" |> withHeader "" "v" |> checkResponse |> isOk) "no name"
+      g = refute (isOk (checkResponse (status 42))) "a status of two digits"
   in assertEq (L.filter (\(n : Int) -> n |> status |> checkResponse |> isOk) #[
     100,
     101,

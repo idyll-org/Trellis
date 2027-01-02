@@ -19,7 +19,7 @@ use Std.Http as Http
 use Std.Bool (not)
 use Std.Num.Int (max)
 use Std.Tuple (fst, snd)
-use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength)
+use Std.Bytes as Bytes
 use Trellis.Url as Url
 use Trellis.Url (byteAt)
 
@@ -113,12 +113,12 @@ requestOf method path query headers body remote =
 request : String -> String -> Request
 request method target =
   case S.indexOf "?" target of
-    Just i -> requestOf method (S.take target i) (S.drop target (i + 1)) V.empty bytesEmpty ""
-    Nothing -> requestOf method target "" V.empty bytesEmpty ""
+    Just i -> requestOf method (S.take target i) (S.drop target (i + 1)) V.empty Bytes.empty ""
+    Nothing -> requestOf method target "" V.empty Bytes.empty ""
 
 @pub
 withBody : String -> Request -> Request
-withBody body r = { r | body = stringToBytes body }
+withBody body r = { r | body = Bytes.fromString body }
 
 @pub
 withRequestHeader : String -> String -> Request -> Request
@@ -220,7 +220,7 @@ cookie name r = Url.lookup name (cookies r)
 
 @pub
 bodyText : Request -> String
-bodyText r = bytesToString r.body
+bodyText r = Bytes.toString r.body
 
 -- The fields of a form sent `application/x-www-form-urlencoded`, decoded, in
 -- order. `Err` if the body is said to be something else.
@@ -262,7 +262,7 @@ jsonBodyWithin : Int -> Request -> Result String Json
 jsonBodyWithin most r
   | t != "application/json" and not (S.endsWith "+json" t) =
     Err ("expected JSON (Content-Type: application/json), not `" ++ shown t ++ "`")
-  | bytesLength r.body == 0 = Err "expected JSON, but the body is empty"
+  | Bytes.length r.body == 0 = Err "expected JSON, but the body is empty"
   | nesting r.body 0 0 0 False most > most =
     Err ("the JSON is nested more than " ++ showInt most ++ " deep")
   | otherwise =
@@ -277,7 +277,7 @@ jsonBodyWithin most r
 @terminating
 nesting : Array UInt8 -> Int -> Int -> Int -> Bool -> Int -> Int
 nesting b i depth deepest inString most
-  | i >= bytesLength b or deepest > most = deepest
+  | i >= Bytes.length b or deepest > most = deepest
   | otherwise =
     let c = byteAt b i
     in if inString

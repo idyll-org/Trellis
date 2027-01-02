@@ -1,6 +1,6 @@
 -- Middleware: failures, limits, logging, timing, security headers and CORS.
 
-use Std.Test (assertEq, assert, refuteThat)
+use Std.Test (assertEq, assert, refute)
 use Std.Exn (Exn, throw)
 use Std.Log as Log
 use Std.Collections.Vector as V
@@ -23,7 +23,7 @@ whatIsThrownIsA500ThatSaysNothingOfIt u =
       got = Log.captured (\(v : ()) -> h (request "GET" "/secret"))
       resp = fst got
       a = assertEq (responseStatus resp, responseText resp) (500, "internal server error\n") "500"
-      b = refuteThat (S.contains "hunter2" (responseText resp)) "not sent"
+      b = refute (S.contains "hunter2" (responseText resp)) "not sent"
   in assert (L.any (\(l : (Log.Level, String)) ->
     S.contains "hunter2" (snd l)) (snd got)) "but logged"
 
@@ -73,7 +73,7 @@ aRequestIsLoggedWithoutItsQueryOrItsLineBreaks u =
           l :: rest -> snd l
           Nil -> "")
       a = assert (S.startsWith "GET /a??forged 201 " line) line
-  in refuteThat (S.contains "s3cret" line) "no query"
+  in refute (S.contains "s3cret" line) "no query"
 
 empty : Request -> Response ! {Time | e}
 empty r = text 200 ""

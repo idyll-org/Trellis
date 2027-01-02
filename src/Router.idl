@@ -36,7 +36,7 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
-use Std.Sort (sortBy)
+use Std.Sort as Sort
 use Std.Maybe as M
 use Std.Bool (not)
 use Std.Tuple (fst, snd)
@@ -318,7 +318,7 @@ routerOr fallback routes req =
 
 -- The methods, each once, in order.
 allowHeader : Vector String -> String
-allowHeader ms = S.join ", " (L.foldl addOnce Nil (sortBy S.compare (V.toList ms)))
+allowHeader ms = S.join ", " (L.foldl addOnce Nil (Sort.by S.compare (V.toList ms)))
 
 addOnce : List String -> String -> List String
 addOnce acc m

@@ -16,7 +16,7 @@ use Std.Exn (Exn)
 use Std.Bool (not)
 use Std.Collections.Array as A
 use Std.Tuple (fst, snd)
-use Std.Bytes (stringToBytes, bytesToString, bytesLength)
+use Std.Bytes as Bytes
 use Trellis.Request (Request, header, requestMethod, requestPath, requestBody)
 use Trellis.Response (Response, text, status, setHeader, withHeader, responseHeader, responseStatus)
 use Trellis.Watch as Watch
@@ -84,7 +84,7 @@ worker h req answers tokens =
   in handle Thread.send answers (Answer.Gave (h req)) with
     return x -> x
     abort m k ->
-      let w = putErr ("an isolated handler gave up: " ++ m ++ "\n")
+      let w = writeError ("an isolated handler gave up: " ++ m ++ "\n")
       in Thread.send answers Answer.Failed
 
 -- Watching both: the request's thread, which `parent` belongs to, whose end
@@ -108,7 +108,7 @@ guard parent child answers t
 @pub
 limitBody : Int -> (Request -> Response ! e) -> Request -> Response ! e
 limitBody most h req
-  | bytesLength (requestBody req) > most = text 413 "the body is too large\n"
+  | Bytes.length (requestBody req) > most = text 413 "the body is too large\n"
   | otherwise = h req
 
 -- --- logging and timing ------------------------------------------------------
@@ -146,7 +146,7 @@ pad3 n
 -- forge a line of the log.
 @pub
 clean : String -> String
-clean s = s |> stringToBytes |> A.map cleanByte |> bytesToString
+clean s = s |> Bytes.fromString |> A.map cleanByte |> Bytes.toString
 
 cleanByte : UInt8 -> UInt8
 cleanByte b = let n = toInt b in if n < 32 or n == 127 then toUInt8 63 else b

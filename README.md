@@ -27,7 +27,7 @@ main u =
           get "/*" (serveDir "public")
         ])
   in case serve defaults (logRequests (securityHeaders (recover app))) of
-    Err why -> putStrLn ("cannot serve: " ++ why)
+    Err why -> println ("cannot serve: " ++ why)
     Ok v -> ()
 ```
 
@@ -185,7 +185,7 @@ withStore
 withStore db h req =
   handle h req with
     return x -> x
-    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
+    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (Stm.read db)))
     addNote words k -> k (atomically (\(v : ()) -> adding db words))
 ```
 
