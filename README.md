@@ -185,7 +185,7 @@ withStore
 withStore db h req =
   handle h req with
     return x -> x
-    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
+    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (Stm.read db)))
     addNote words k -> k (atomically (\(v : ()) -> adding db words))
 ```
 
