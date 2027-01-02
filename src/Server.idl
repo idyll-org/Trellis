@@ -75,7 +75,6 @@ use Std.Bool (not)
 use Std.Num.Int (max, min)
 use Std.Tuple (fst, snd)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Url (byteAt, allBytes, anyByte, digitByte, tokenByte, isToken, hexValue)
 use Trellis.Request (Request, requestOf, requestMethod, requestPath)
 use Trellis.Response (Response, Body, checkResponse, text, responseHeader, responseStatus, responseHeaders, responseBody)
@@ -287,7 +286,7 @@ gatheredOf answer =
         Nothing ->
           let u =
                 Log.error ("a stream for Std.Http was over " ++ showInt gatherMost ++ " bytes, and not sent")
-          in (internalError (), stringToBytes "internal server error\n")
+          in (internalError (), Bytes.fromString "internal server error\n")
 
 -- The most of a stream `asHttp` gathers to hand `Std.Http` whole.
 gatherMost : Int
@@ -501,7 +500,7 @@ trailer cfg s buf at seen =
       | Bytes.length l == 0 -> Ok (buf1, at1)
       | seen + Bytes.length l > cfg.maxHead -> refuse 431 "the trailer is too large"
       | otherwise ->
-        case headerOf (bytesToString l) of
+        case headerOf (Bytes.toString l) of
           Err f -> Err f
           Ok h -> trailer cfg s buf1 at1 (seen + Bytes.length l)
 
@@ -741,7 +740,7 @@ readRequestFrom cfg s peer have =
   case readHead cfg s have of
     Err f -> Err f
     Ok (head, rest) ->
-      let all = head |> bytesToString |> S.split "\r\n" |> V.fromList
+      let all = head |> Bytes.toString |> S.split "\r\n" |> V.fromList
           lines = if V.getOr "x" all 0 == "" then V.drop all 1 else all
           words = V.fromList (S.split " " (V.getOr "" lines 0))
       in if V.len words != 3

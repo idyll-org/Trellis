@@ -22,7 +22,6 @@ use Std.Bool (not)
 use Std.Num.Int (max)
 use Std.Tuple (fst, snd)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Url as Url
 use Trellis.Url (allBytes, isToken)
 
@@ -59,7 +58,7 @@ withHeaders hs r = { r | headers = hs }
 -- `body`, said to be `contentType`.
 @pub
 respond : Int -> String -> String -> Response
-respond status contentType body = bytes status contentType (stringToBytes body)
+respond status contentType body = bytes status contentType (Bytes.fromString body)
 
 -- `body` as bytes, said to be `contentType`.
 @pub
@@ -158,7 +157,7 @@ responseBytes r =
 -- A fixed body as text.
 @pub
 responseText : Response -> String
-responseText r = bytesToString (responseBytes r)
+responseText r = Bytes.toString (responseBytes r)
 
 -- --- cookies -----------------------------------------------------------------
 

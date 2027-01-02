@@ -20,7 +20,6 @@ use Std.Bool (not)
 use Std.Num.Int (max)
 use Std.Tuple (fst, snd)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Url as Url
 use Trellis.Url (byteAt)
 
@@ -119,7 +118,7 @@ request method target =
 
 @pub
 withBody : String -> Request -> Request
-withBody body r = { r | body = stringToBytes body }
+withBody body r = { r | body = Bytes.fromString body }
 
 @pub
 withRequestHeader : String -> String -> Request -> Request
@@ -221,7 +220,7 @@ cookie name r = Url.lookup name (cookies r)
 
 @pub
 bodyText : Request -> String
-bodyText r = bytesToString r.body
+bodyText r = Bytes.toString r.body
 
 -- The fields of a form sent `application/x-www-form-urlencoded`, decoded, in
 -- order. `Err` if the body is said to be something else.

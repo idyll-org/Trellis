@@ -6,7 +6,7 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.List as L
 use Std.Tuple (fst, snd)
-use Std.Bytes (bytesToString)
+use Std.Bytes as Bytes
 use Trellis.Response.*
 
 @test
@@ -75,7 +75,7 @@ aHeaderWithALineBreakIsRefused u =
       b =
         refute (isOk (checkResponse (withHeader "X-Evil" "a\r\nSet-Cookie: s=1" (text 200 "x")))) "CR LF"
       c = refute (isOk (checkResponse (redirect "/x\nLocation: /evil"))) "LF alone"
-      nul = bytesToString #[toUInt8 97; toUInt8 0]
+      nul = Bytes.toString #[toUInt8 97; toUInt8 0]
       d = refute (text 200 "x" |> withHeader "X-Nul" nul |> checkResponse |> isOk) "NUL"
       e = refute (text 200 "x" |> withHeader "Bad Name" "v" |> checkResponse |> isOk) "a space"
       f = refute (text 200 "x" |> withHeader "" "v" |> checkResponse |> isOk) "no name"

@@ -18,7 +18,6 @@ use Std.Collections.List as L
 use Std.Bool (not)
 use Std.Tuple (fst, snd)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Request.*
 use Trellis.Response.*
 use Trellis.Router (router)
@@ -54,7 +53,7 @@ exchange port raw =
       let w = Net.writeText c raw
           got = readAll c Bytes.empty
           x = Net.close c
-      in bytesToString got
+      in Bytes.toString got
 
 @terminating
 readAll : Stream -> Array UInt8 -> Array UInt8 ! Eff
@@ -95,7 +94,7 @@ bodyOf r = M.map Http.bodyText (okOf r)
 aRequestIsAnswered : () -> () ! Eff
 aRequestIsAnswered u =
   withServer small echo (\(p : Int) ->
-    case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/a%20b?x=1") V.empty (stringToBytes "hello") of
+    case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/a%20b?x=1") V.empty (Bytes.fromString "hello") of
       Err why -> assertEq why "" "the request"
       Ok resp ->
         let a = assertEq (httpStatus resp) 200 "200"
@@ -125,7 +124,7 @@ aJsonApiAnswersJson u =
 aLengthOverTheLimitIs413WithoutReadingIt : () -> () ! Eff
 aLengthOverTheLimitIs413WithoutReadingIt u =
   withServer small echo (\(p : Int) ->
-    case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/") V.empty (stringToBytes (repeat "x" 1000)) of
+    case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/") V.empty (Bytes.fromString (repeat "x" 1000)) of
       Err why -> assertEq why "" "the request"
       Ok resp -> assertEq (httpStatus resp) 413 "413")
 
@@ -181,7 +180,7 @@ endlessOf chunk r = stream 200 "text/plain" (\(u : ()) -> Just chunk)
 @test
 aSlowReaderIsCutOffAtTheDeadline : () -> () ! Eff
 aSlowReaderIsCutOffAtTheDeadline u =
-  let chunk = stringToBytes (repeat "0123456789abcdef" 4096)
+  let chunk = Bytes.fromString (repeat "0123456789abcdef" 4096)
       cfg = withDeadline 300 small
   in withServer cfg (endlessOf chunk) (\(p : Int) ->
     case Net.connect "127.0.0.1" p of
@@ -209,7 +208,7 @@ connectionsPastTheLimitWait u =
             a = assertEq (Bytes.length early) 0 "the second waits"
             x = Net.close first
             t2 = Net.setTimeout second 5000
-            later = bytesToString (readAll second Bytes.empty)
+            later = Bytes.toString (readAll second Bytes.empty)
             y = Net.close second
         in assert (S.endsWith "GET /second  " later) ("then is answered: " ++ later)
       other -> assert False "connect")
@@ -262,7 +261,7 @@ aChunkSizeLineIsRfc9112s u =
             "5;a=\"open",
             "5;a b",
             "5,a",
-            "5;a=b" ++ bytesToString #[toUInt8 1;],
+            "5;a=b" ++ Bytes.toString #[toUInt8 1;],
             "5;" ++ repeat "a" 300
           ]
         refused =
@@ -297,7 +296,7 @@ theTargetAndHostAreChecked u =
     let a =
           assertEq (statusOf (exchange p "GET /a\tb HTTP/1.1\r\nHost: x\r\n\r\n")) "HTTP/1.1 400" "a tab"
         b =
-          assertEq (statusOf (exchange p ("GET /a" ++ bytesToString #[
+          assertEq (statusOf (exchange p ("GET /a" ++ Bytes.toString #[
             toUInt8 127;
           ] ++ " HTTP/1.1\r\nHost: x\r\n\r\n"))) "HTTP/1.1 400" "DEL"
         c = assertEq (statusOf (exchange p "GET / HTTP/1.1\r\n\r\n")) "HTTP/1.1 400" "no Host"
@@ -312,7 +311,7 @@ theTargetAndHostAreChecked u =
         h =
           assertEq (statusOf (exchange p "GET / HTTP/1.0\r\n\r\n")) "HTTP/1.1 200" "HTTP/1.0 needs none"
         nul =
-          exchange p ("GET / HTTP/1.1\r\nHost: x\r\nX-A: a" ++ bytesToString #[
+          exchange p ("GET / HTTP/1.1\r\nHost: x\r\nX-A: a" ++ Bytes.toString #[
             toUInt8 0;
           ] ++ "b\r\n\r\n")
     in assert (S.contains "NUL" nul) "a NUL is said to be one")
@@ -409,7 +408,7 @@ countDown left =
   let n = Thread.receive left
   in if n == 0
     then Nothing
-    else let v = Thread.send left (n - 1) in Just (stringToBytes (showInt n ++ " "))
+    else let v = Thread.send left (n - 1) in Just (Bytes.fromString (showInt n ++ " "))
 
 @test
 aStreamIsSentInChunks : () -> () ! Eff
@@ -488,7 +487,7 @@ aBodyOfManyReadsIsWhole : () -> () ! Eff
 aBodyOfManyReadsIsWhole u =
   withServer roomy sized (\(p : Int) ->
     let big = repeat "0123456789" 15000
-    in case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/big") V.empty (stringToBytes big) of
+    in case Http.request "POST" ("http://127.0.0.1:" ++ showInt p ++ "/big") V.empty (Bytes.fromString big) of
       Err why -> assertEq why "" "the request"
       Ok resp -> assertEq (Http.bodyText resp) "POST /big 150000" "every byte")
 
@@ -553,7 +552,7 @@ endlessCounted made chunk r =
 firstRead : Stream -> String ! Eff
 firstRead c =
   case Net.read c 65536 of
-    Ok b -> bytesToString b
+    Ok b -> Bytes.toString b
     Err why -> ""
 
 -- An endless stream to an HTTP/1.0 client: written as it comes, with no
@@ -562,7 +561,7 @@ firstRead c =
 anEndlessStreamToHttp10IsWrittenAsItComesAndStops : () -> () ! Eff
 anEndlessStreamToHttp10IsWrittenAsItComesAndStops u =
   let made = Stm.newNow 0
-      chunk = stringToBytes (repeat "0123456789abcdef" 4096)
+      chunk = Bytes.fromString (repeat "0123456789abcdef" 4096)
   in withServer (withDeadline 0 small) (endlessCounted made chunk) (\(p : Int) ->
     case Net.connect "127.0.0.1" p of
       Err why -> assertEq why "" "connect"

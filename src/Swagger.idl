@@ -28,7 +28,7 @@ use Std.Collections.List as L
 use Std.Maybe as M
 use Std.Bool (not)
 use Std.Collections.Array (Array)
-use Std.Bytes (stringToBytes)
+use Std.Bytes as Bytes
 use Trellis.Request (Request)
 use Trellis.Response (Response, bytes, respond, redirect, setHeader)
 use Trellis.Router (Route, plainRoute)
@@ -50,8 +50,8 @@ swagger = swaggerAt "/swagger" "/openapi.json"
 swaggerAt : String -> String -> ApiInfo -> Vector (Route e) -> Vector (Route e)
 swaggerAt at document i routes =
   let page = withoutSlash at
-      doc = stringToBytes (J.render (openApi i routes))
-      index = stringToBytes (indexHtml i.title (relativeTo page (withoutSlash document)))
+      doc = Bytes.fromString (J.render (openApi i routes))
+      index = Bytes.fromString (indexHtml i.title (relativeTo page (withoutSlash document)))
       ours =
         V.fromList #[
           plainRoute "GET" (withoutSlash document) (\(r : Request) ->
@@ -143,10 +143,10 @@ escapedChar c
 -- --- Swagger UI 5.36.0, embedded ---------------------------------------------------
 
 bundle : Array UInt8
-bundle = stringToBytes (includeStr "../assets/swagger-ui/swagger-ui-bundle.js")
+bundle = Bytes.fromString (includeStr "../assets/swagger-ui/swagger-ui-bundle.js")
 
 css : Array UInt8
-css = stringToBytes (includeStr "../assets/swagger-ui/swagger-ui.css")
+css = Bytes.fromString (includeStr "../assets/swagger-ui/swagger-ui.css")
 
 initJs : Array UInt8
-initJs = stringToBytes (includeStr "../assets/swagger-ui/trellis-init.js")
+initJs = Bytes.fromString (includeStr "../assets/swagger-ui/trellis-init.js")

@@ -41,7 +41,7 @@ use Std.Collections.List as L
 use Std.Path as Path
 use Std.Maybe as M
 use Std.Bool (not)
-use Std.Bytes (stringToBytes)
+use Std.Bytes as Bytes
 use Trellis.Url (allBytes)
 use Trellis.Request (Request, param)
 use Trellis.Response (Response, text, bytes)
@@ -76,7 +76,7 @@ fileAt path
   | not (isFile path) = notFound ()
   | otherwise =
     case readToString path of
-      Ok t -> bytes 200 (contentType path) (stringToBytes t)
+      Ok t -> bytes 200 (contentType path) (Bytes.fromString t)
       Err why -> notFound ()
 
 notFound : () -> Response

@@ -17,7 +17,6 @@ use Std.Bool (not)
 use Std.Collections.Array as A
 use Std.Tuple (fst, snd)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Request (Request, header, requestMethod, requestPath, requestBody)
 use Trellis.Response (Response, text, status, setHeader, withHeader, responseHeader, responseStatus)
 use Trellis.Watch as Watch
@@ -147,7 +146,7 @@ pad3 n
 -- forge a line of the log.
 @pub
 clean : String -> String
-clean s = s |> stringToBytes |> A.map cleanByte |> bytesToString
+clean s = s |> Bytes.fromString |> A.map cleanByte |> Bytes.toString
 
 cleanByte : UInt8 -> UInt8
 cleanByte b = let n = toInt b in if n < 32 or n == 127 then toUInt8 63 else b

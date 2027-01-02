@@ -12,7 +12,6 @@ use Std.Collections.List as L
 use Std.St as St
 use Std.St (StArray)
 use Std.Bytes as Bytes
-use Std.Bytes (stringToBytes, bytesToString)
 use Std.Bool (not)
 use Std.Tuple (fst, snd)
 
@@ -27,7 +26,7 @@ allBytes keep t = allBytesFrom keep t 0
 allBytesFrom : (Int -> Bool) -> String -> Int -> Bool
 allBytesFrom keep t i
   | i >= S.byteLength t = True
-  | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
+  | keep (S.byteOrStop t i) = allBytesFrom keep t (i + 1)
   | otherwise = False
 
 -- Whether `keep` holds of any byte of `t`.
@@ -75,7 +74,7 @@ byteAt b i = toInt (Bytes.getOr (toUInt8 0) b i)
 -- it is long, not its square.
 @pub
 decode : Bool -> String -> String
-decode plus s = bytesToString (decodeBytes (stringToBytes s) plus)
+decode plus s = Bytes.toString (decodeBytes (Bytes.fromString s) plus)
 
 -- A path segment, decoded: `+` stays `+` there.
 @pub
@@ -132,8 +131,8 @@ encode s = escapeExcept unreserved s
 @pub(pkg)
 escapeExcept : (Int -> Bool) -> String -> String
 escapeExcept keep s =
-  let b = stringToBytes s
-  in bytesToString (encodeInto keep b 0 0 (St.newArray (3 * Bytes.length b) (toUInt8 0)))
+  let b = Bytes.fromString s
+  in Bytes.toString (encodeInto keep b 0 0 (St.newArray (3 * Bytes.length b) (toUInt8 0)))
 
 @terminating
 encodeInto : (Int -> Bool) -> Array UInt8 -> Int -> Int -> StArray UInt8 -> Array UInt8
@@ -163,7 +162,7 @@ unreserved n =
     or n == 126
 
 hexDigit : Int -> UInt8
-hexDigit n = toUInt8 (stringByteAt "0123456789ABCDEF" n)
+hexDigit n = toUInt8 (S.byteOrStop "0123456789ABCDEF" n)
 
 -- --- pairs -------------------------------------------------------------------
 
