@@ -19,6 +19,8 @@
 use Std.Elab
 use Std.String as S
 use Std.Collections.List as L
+use Std.Bool (not)
+use Std.Tuple (snd)
 
 -- `ToSchema`'s instance for `d`.
 @pub
@@ -38,7 +40,10 @@ instanceFor name schema =
 -- The schema of a type with these parameters and constructors, as source.
 schemaFor : String -> List Param -> List Ctor -> String ! Elab
 schemaFor name (p :: ps) ctors = fail (name ++ " has parameters: " ++ byHand name)
-schemaFor name Nil (Ctor.Sig attrs c ty :: Nil) = objectOf (fieldsOf ty)
+schemaFor name Nil (Ctor.Sig attrs c ty :: Nil)
+  | not (resultIs name ty) = fail (name ++ " has parameters: " ++ byHand name)
+  | L.any unnamed (binders ty) = fail (c ++ "'s fields have no names: " ++ byHand name)
+  | otherwise = objectOf name (fieldsOf ty)
 schemaFor name Nil ctors
   | L.all hasNoFields ctors =
     "Trellis.Schema.enumOf (Std.Collections.Vector.fromList #[" ++ S.join ", " (L.map (ctorName >> quoted) ctors) ++ "])"
@@ -53,6 +58,25 @@ hasNoFields : Ctor -> Bool
 hasNoFields (Ctor attrs c fields) = L.isEmpty fields
 hasNoFields (Ctor.Sig attrs c ty) = L.isEmpty (ctorFields (Ctor.Sig attrs c ty))
 
+-- Whether the constructor's type ends in the type itself, with no
+-- parameters: `W a` is a parameter the declaration did not list.
+@terminating
+resultIs : String -> Term -> Bool
+resultIs name (Term.Pi b icit g dom cod) = resultIs name cod
+resultIs name (Term.Var (Name.Local n)) = n == name
+resultIs name t = False
+
+-- The names of the constructor's explicit arrows: `Nothing` for `Int ->`.
+@terminating
+binders : Term -> List (Maybe String)
+binders (Term.Pi b Icit.Explicit g dom cod) = b :: binders cod
+binders (Term.Pi b icit g dom cod) = binders cod
+binders t = Nil
+
+unnamed : Maybe String -> Bool
+unnamed Nothing = True
+unnamed (Just n) = False
+
 -- A record's fields: each named arrow's name and type.
 @terminating
 fieldsOf : Term -> List (String, Term)
@@ -60,9 +84,17 @@ fieldsOf (Term.Pi (Just n) Icit.Explicit g dom cod) = (n, dom) :: fieldsOf cod
 fieldsOf (Term.Pi b icit g dom cod) = fieldsOf cod
 fieldsOf t = Nil
 
-objectOf : List (String, Term) -> String
-objectOf fields =
-  "Trellis.Schema.object (Std.Collections.Vector.fromList #[" ++ S.join ", " (L.map fieldOf fields) ++ "])"
+objectOf : String -> List (String, Term) -> String ! Elab
+objectOf name fields
+  | L.any (snd >> isTuple) fields =
+    fail (name ++ " has a field that is a tuple, which has no ToSchema: use a record")
+  | otherwise =
+    "Trellis.Schema.object (Std.Collections.Vector.fromList #[" ++ S.join ", " (L.map fieldOf fields) ++ "])"
+
+-- Whether `ty` is, or has in it, a tuple type: reflected as `Local ","`
+-- applied to its parts, and rendered `(,)`.
+isTuple : Term -> Bool
+isTuple = renderTerm >> S.contains "(,)"
 
 fieldOf : (String, Term) -> String
 fieldOf (n, ty) = "(" ++ quoted n ++ ", Trellis.Schema.schemaOf {" ++ renderTerm ty ++ "})"

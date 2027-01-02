@@ -25,6 +25,8 @@ use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
+use Std.Maybe as M
+use Std.Bool (not)
 use Std.Collections.Array (Array)
 use Std.Bytes (stringToBytes)
 use Trellis.Request (Request)
@@ -38,26 +40,63 @@ swagger : ApiInfo -> Vector (Route e) -> Vector (Route e)
 swagger = swaggerAt "/swagger" "/openapi.json"
 
 -- The same, Swagger UI at `page` (`/docs`) and the document at `document`
--- (`/api/openapi.json`). Neither may end in `/`.
+-- (`/api/openapi.json`).
+--
+-- Give it every route, outside any `group`: the document's paths are the
+-- routes' as it sees them, so inside `group "/api"` they would want the
+-- prefix they lack. Build it once, as the router is built once: it writes the
+-- document out when it is called.
 @pub
 swaggerAt : String -> String -> ApiInfo -> Vector (Route e) -> Vector (Route e)
-swaggerAt page document i routes =
-  let doc = stringToBytes (J.render (openApi i routes))
-      index = stringToBytes (indexHtml i.title document)
+swaggerAt at document i routes =
+  let page = withoutSlash at
+      doc = stringToBytes (J.render (openApi i routes))
+      index = stringToBytes (indexHtml i.title (relativeTo page (withoutSlash document)))
       ours =
         V.fromList #[
-          plainRoute "GET" document (\(r : Request) -> bytes 200 "application/json" doc),
-          plainRoute "GET" page (\(r : Request) -> redirect (page ++ "/")),
+          plainRoute "GET" (withoutSlash document) (\(r : Request) ->
+            bytes 200 "application/json" doc),
+          plainRoute "GET" page (\(r : Request) -> redirect (lastSegment page ++ "/")),
           plainRoute "GET" (page ++ "/") (\(r : Request) ->
             page200 "text/html; charset=utf-8" index),
           plainRoute "GET" (page ++ "/trellis-init.js") (\(r : Request) ->
-            asset "text/javascript; charset=utf-8" initJs),
-          plainRoute "GET" (page ++ "/swagger-ui.css") (\(r : Request) ->
-            asset "text/css; charset=utf-8" css),
-          plainRoute "GET" (page ++ "/swagger-ui-bundle.js") (\(r : Request) ->
-            asset "text/javascript; charset=utf-8" bundle)
+            asset "public, max-age=300" "text/javascript; charset=utf-8" initJs),
+          plainRoute "GET" (page ++ "/" ++ version ++ "/swagger-ui.css") (\(r : Request) ->
+            asset forever "text/css; charset=utf-8" css),
+          plainRoute "GET" (page ++ "/" ++ version ++ "/swagger-ui-bundle.js") (\(r : Request) ->
+            asset forever "text/javascript; charset=utf-8" bundle)
         ]
   in V.append (V.map hidden ours) routes
+
+-- `path` without a `/` at its end, if it has one.
+withoutSlash : String -> String
+withoutSlash path
+  | S.endsWith "/" path = S.slice path 0 (S.byteLength path - 1)
+  | otherwise = path
+
+-- The last segment of `path`: `swagger` of `/api/swagger`.
+lastSegment : String -> String
+lastSegment path = path |> S.split "/" |> L.reverse |> L.head |> M.withDefault ""
+
+-- `document` as the page at `page ++ "/"` reaches it, so that it is found
+-- wherever the routes are put (`/api/swagger/` reads `../openapi.json`, which is
+-- `/api/openapi.json`).
+relativeTo : String -> String -> String
+relativeTo page document =
+  let depth = page |> S.split "/" |> L.filter (S.isEmpty >> not) |> L.length
+  in S.repeat "../" depth ++ S.drop document 1
+
+-- Swagger UI's version: its files are at a path of their own, so that a
+-- browser can keep them for good.
+@pub
+swaggerUiVersion : String
+swaggerUiVersion = version
+
+version : String
+version = "5.36.0"
+
+forever : String
+forever = "public, max-age=31536000, immutable"
 
 -- What the page may load: itself, Swagger UI's inline styles and `data:`
 -- images, and calls to this server.
@@ -70,10 +109,9 @@ page200 : String -> Array UInt8 -> Response
 page200 contentType body =
   setHeader "Content-Security-Policy" swaggerPolicy (bytes 200 contentType body)
 
--- A file of Swagger UI's: kept by the browser for a day.
-asset : String -> Array UInt8 -> Response
-asset contentType body =
-  setHeader "Cache-Control" "public, max-age=86400" (page200 contentType body)
+-- A file of the page's, kept by the browser as `caching` says.
+asset : String -> String -> Array UInt8 -> Response
+asset caching contentType body = setHeader "Cache-Control" caching (page200 contentType body)
 
 indexHtml : String -> String -> String
 indexHtml title document =
@@ -82,10 +120,10 @@ indexHtml title document =
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
     "<title>",
     escaped title,
-    " - Swagger UI</title>\n<link rel=\"stylesheet\" href=\"swagger-ui.css\">\n</head>\n<body>\n",
+    " - Swagger UI</title>\n<link rel=\"stylesheet\" href=\"" ++ version ++ "/swagger-ui.css\">\n</head>\n<body>\n",
     "<div id=\"swagger-ui\" data-url=\"",
     escaped document,
-    "\"></div>\n<script src=\"swagger-ui-bundle.js\"></script>\n",
+    "\"></div>\n<script src=\"" ++ version ++ "/swagger-ui-bundle.js\"></script>\n",
     "<script src=\"trellis-init.js\"></script>\n</body>\n</html>\n"
   ]
 

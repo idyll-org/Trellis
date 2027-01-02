@@ -64,9 +64,19 @@ object fields =
     fields
     (fields |> V.filter (\(f : (String, Schema)) -> isRequired (snd f)) |> V.map fst)
 
+-- Whether a field or parameter of this schema has to be there: all but a
+-- `Maybe`'s do.
+@pub
 isRequired : Schema -> Bool
 isRequired (Schema.Nullable s) = False
 isRequired s = True
+
+-- What a `Maybe`'s schema is of, or the schema itself: a query parameter's,
+-- where `null` means nothing.
+@pub
+unwrapped : Schema -> Schema
+unwrapped (Schema.Nullable s) = s
+unwrapped s = s
 
 -- A component called `name`, described by what `schema` answers.
 @pub

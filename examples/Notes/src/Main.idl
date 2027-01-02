@@ -142,8 +142,10 @@ notesApi : ApiInfo
 notesApi = withAbout "Notes, kept in memory while the server runs." (info "Notes" "1.0.0")
 
 -- Everything but the server: what the tests below call without a socket.
+-- The router, and the document `swagger` writes, are built once, when it is
+-- given its store, and not for each request.
 app : TVar Db -> TVar Int -> String -> Request -> Response ! Eff
-app db hits public req =
+app db hits public =
   let routes =
         router (swagger notesApi (V.fromList #[
           group "/api" (V.fromList #[
@@ -168,7 +170,8 @@ app db hits public req =
             |> tag "stats",
           Router.get "/*" (serveDir public) |> hidden
         ]))
-  in logRequests (timing (securityHeaders (recover (counting hits (withStore db routes))))) req
+  in \(req : Request) ->
+    logRequests (timing (securityHeaders (recover (counting hits (withStore db routes))))) req
 
 main : () -> () ! Eff
 main u =

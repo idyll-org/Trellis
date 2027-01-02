@@ -76,3 +76,8 @@
 - [ ] Notes documents its routes and serves `/swagger/`.
 - [ ] CI job `swagger-ui`: runs Notes, opens `/swagger/` in headless Chromium (Playwright on Xvfb), expands an operation, runs try-it-out, asserts a 200/201, uploads screenshots.
 - [ ] README section "OpenAPI and Swagger UI".
+
+## As built
+
+- Modules landed flat: `Trellis.Schema`, `Trellis.Derive`, `Trellis.Operation`, `Trellis.OpenApi`, `Trellis.Swagger`; assets in `assets/swagger-ui/` (the starter script is `trellis-init.js`).
+- After review: one answer per status (the last said), the first operation per method and path, unique default `operationId`s, non-standard methods left out, relative URLs on the page so it works under a `group`, versioned immutable asset paths, derive refusals for unnamed fields, tuples and hidden parameters, derive tests (`src/Tests/Derive.idl`, `examples/Schemas`), and the Notes router built once.

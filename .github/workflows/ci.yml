@@ -1,5 +1,5 @@
 # What `main` has to pass: the package's tests on each of Idyll's runtimes,
-# Glade (the default) and Silo (`--release`), the example's tests, and the
+# Glade (the default) and Silo (`--release`), the examples' tests, and the
 # formatter with nothing to change. The tests serve on 127.0.0.1 and reach
 # nothing outside the runner. `swagger-ui` runs the example and tries its
 # Swagger UI in Chromium on a virtual display (Xvfb), and keeps screenshots.
@@ -46,8 +46,10 @@ jobs:
         run: idyll test
       - name: Test (Silo)
         run: idyll test --release
-      - name: Test the example
-        run: cd examples/Notes && idyll test
+      - name: Test the examples
+        run: |
+          (cd examples/Notes && idyll test)
+          (cd examples/Schemas && idyll test)
 
   swagger-ui:
     name: swagger-ui
@@ -68,7 +70,7 @@ jobs:
       - name: Install Playwright and Chromium
         working-directory: .github/swagger
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
 
       - name: Start the example

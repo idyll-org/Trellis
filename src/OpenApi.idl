@@ -43,7 +43,8 @@ use Std.Tuple (fst, snd)
 use Std.Http (reason)
 use Trellis.Router (Route, mapOperations)
 use Trellis.Operation (Operation, Parameter, Reply)
-use Trellis.Schema (Schema, ToSchema, schemaOf, schemaJson, components, named, object)
+use Trellis.Schema (Schema, ToSchema, schemaOf, schemaJson, components, isRequired, unwrapped)
+use Trellis.Schema as Schema
 
 -- --- saying more about a route -------------------------------------------------
 
@@ -80,13 +81,9 @@ query name about =
           location = "query",
           required = isRequired s,
           paramAbout = about,
-          paramSchema = s
+          paramSchema = unwrapped s
         }
   in mapOperations (\(o : Operation) -> { o | params = V.pushBack o.params p })
-
-isRequired : Schema -> Bool
-isRequired (Schema.Nullable s) = False
-isRequired s = True
 
 -- A JSON body, of type `a`, that the route takes.
 @pub
@@ -111,13 +108,16 @@ responds code about = replying (Reply { code = code, replyAbout = about, content
 fails : Int -> String -> Route e -> Route e
 fails code about = replying (Reply { code = code, replyAbout = about, content = Just errorSchema })
 
--- `{"error": "..."}`, the component `Error`.
+-- `{"error": "..."}`, the component `JsonError`.
 @pub
 errorSchema : Schema
-errorSchema = named "Error" (\(u : ()) -> object (V.singleton ("error", schemaOf {String})))
+errorSchema =
+  Schema.named "JsonError" (\(u : ()) -> Schema.object (V.singleton ("error", schemaOf {String})))
 
 replying : Reply -> Route e -> Route e
-replying r = mapOperations (\(o : Operation) -> { o | replies = V.pushBack o.replies r })
+replying r =
+  mapOperations (\(o : Operation) ->
+    { o | replies = V.pushBack (V.filter (\(x : Reply) -> x.code != r.code) o.replies) r })
 
 -- Left out of the document.
 @pub
@@ -144,7 +144,7 @@ withAbout s i = { i | about = s }
 @pub
 openApi : ApiInfo -> Vector (Route e) -> Json
 openApi i routes =
-  let ops = routes |> V.concatMap Route.operations |> V.filter (Operation.hidden >> not)
+  let ops = routes |> V.concatMap Route.operations |> documented |> V.foldl named V.empty
       schemas = V.concatMap schemasOf ops
       base =
         V.fromList #[
@@ -170,13 +170,42 @@ withText name s kvs
   | S.isEmpty s = kvs
   | otherwise = V.pushBack kvs (name, J.jString s)
 
+-- The operations the document lists: not hidden, of a method OpenAPI has,
+-- and the first for each method and path, as the router tries them.
+documented : Vector Operation -> Vector Operation
+documented = V.filter listed >> V.foldl firstOfEach V.empty
+
+listed : Operation -> Bool
+listed o = not o.hidden and L.any (\(m : String) -> m == o.method) standardMethods
+
+standardMethods : List String
+standardMethods =
+  "get" :: "put" :: "post" :: "delete" :: "options" :: "head" :: "patch" :: "trace" :: Nil
+
+firstOfEach : Vector Operation -> Operation -> Vector Operation
+firstOfEach acc o
+  | V.any (\(x : Operation) -> x.method == o.method and x.path == o.path) acc = acc
+  | otherwise = V.pushBack acc o
+
+-- `o`, with an id none of `acc` has: its own, or one from its method and
+-- path, with a number after it where that is taken (`getAB2`).
+named : Vector Operation -> Operation -> Vector Operation
+named acc o =
+  let taken = V.map Operation.operationId acc
+      wanted = idOf o
+  in V.pushBack acc { o | operationId = unique taken wanted wanted 2 }
+
+@terminating
+unique : Vector String -> String -> String -> Int -> String
+unique taken wanted candidate n
+  | V.any (\(t : String) -> t == candidate) taken =
+    unique taken wanted (wanted ++ showInt n) (n + 1)
+  | otherwise = candidate
+
 -- The schemas an operation uses.
 schemasOf : Operation -> Vector Schema
 schemasOf o =
-  let bodies =
-        V.append (V.concatMap contentOf (V.fromList #[
-          o.body
-        ])) (V.concatMap (Just >> contentOf) o.replies)
+  let bodies = V.append (contentOf o.body) (V.concatMap (Reply.content >> maybeOne) o.replies)
   in V.append (V.map Parameter.paramSchema o.params) bodies
 
 contentOf : Maybe Reply -> Vector Schema
@@ -204,7 +233,7 @@ operationJson o =
         V.empty
           |> withText "summary" o.summary
           |> withText "description" o.description
-          |> withText "operationId" (idOf o)
+          |> withText "operationId" o.operationId
           |> withTags o.tags
           |> withParams o.params
           |> withBody o.body

@@ -92,9 +92,12 @@ it), `operationId` (one that has none is named for its method and path,
 body), `returns {T} code about` (an answer with a JSON body), `responds code
 about` (one without), `fails code about` (what `jsonError` answers) and
 `hidden`. Said of a `group`, one is said of every route in it. An operation
-that says nothing of its answers is documented as answering `200`;
-`anyMethod` routes are left out, as OpenAPI has no operation for every
-method.
+that says nothing of its answers is documented as answering `200`, and one
+status said twice keeps the last; `anyMethod` routes, and methods OpenAPI
+has no name for, are left out. Where two routes have one method and path,
+the document has the first, as the router tries it first. A rest capture
+(`*`, `*name`) is one path parameter, `{path}` or `{name}`, so Swagger UI
+sends its slashes escaped, which the router decodes.
 
 A body's type says what it looks like with `ToSchema` (`Trellis.Schema`).
 Std's types have instances: `Int`, `Float`, `String`, `Bool`, `Json` and the
@@ -106,10 +109,15 @@ itself. Any other type's instance is written with `object`, `named`,
 `enumOf` and `plain`.
 
 `swaggerAt "/docs" "/api/openapi.json"` puts the page and the document
-elsewhere, and `openApi info routes` is the document alone, as JSON. The page
+elsewhere, and `openApi info routes` is the document alone, as JSON. Give
+`swagger` every route, outside any `group`, since the document's paths are
+the routes' as it sees them; and build it once, as the router is, not for
+each request (`examples/Notes` does). A `jsonError` answer (`fails`) is the
+component `JsonError`. The page
 is [Swagger UI](https://github.com/swagger-api/swagger-ui) 5.36.0, whose
 files are in `assets/swagger-ui/` (Apache-2.0) and embedded in the program:
-nothing is fetched from anywhere else, and no files need copying. Its answers
+nothing is fetched from anywhere else, and no files need copying. They are
+served under a path with their version in it, and kept by browsers for good. Its answers
 carry a `Content-Security-Policy` of their own (`swaggerPolicy`), which
 allows the inline styles and `data:` images Swagger UI uses, so it works
 behind `securityHeaders`. The document describes the API to whoever asks for
@@ -270,9 +278,11 @@ in `isolate` to answer `500` instead.
   `500` for a longer one.
 - No TLS of its own: use `asHttp` with `Std.Http.serveTls`.
 - No multipart forms, sessions, templates or WebSockets.
-- OpenAPI: no security schemes, headers or cookies as parameters, or
-  bodies other than JSON yet; `@derive(ToSchema)` takes records and enums,
-  not types with parameters or constructors with fields.
+- OpenAPI: no security schemes (so no Authorize button), headers or cookies
+  as parameters, examples, or bodies other than JSON yet. `@derive(ToSchema)`
+  takes records and enums, not types with parameters, constructors with
+  fields, or tuples; components are named by their type's name alone, so
+  two types of one name share one.
 
 ## AI disclosure
 
