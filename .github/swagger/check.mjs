@@ -18,7 +18,15 @@ const problems = [];
 const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 page.on("console", (m) => {
-  if (m.type() === "error") problems.push(`console: ${m.text()}`);
+  // A failed load is reported below, with its address.
+  if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) {
+    problems.push(`console: ${m.text()}`);
+  }
+});
+page.on("response", (r) => {
+  // What Swagger UI tries on purpose (`404` from `GET /api/notes/...`) is
+  // checked where it is tried; anything else the page loads has to load.
+  if (r.status() >= 400 && !r.url().includes("/api/")) problems.push(`${r.status()} for ${r.url()}`);
 });
 page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
 

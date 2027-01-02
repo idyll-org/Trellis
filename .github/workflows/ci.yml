@@ -11,6 +11,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      print-screenshots:
+        description: Also print the Swagger UI screenshots in the log, as base64
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -87,6 +92,18 @@ jobs:
 
       - name: Try Swagger UI
         run: xvfb-run -a node .github/swagger/check.mjs http://127.0.0.1:8080
+
+      # For whoever can read the log but not the artifact: each picture as
+      # base64, between markers.
+      - name: Print the screenshots
+        if: always() && inputs.print-screenshots
+        run: |
+          for f in .github/swagger/shots/*.png; do
+            echo "=== BEGIN $(basename "$f")"
+            base64 -w 0 "$f"
+            echo
+            echo "=== END $(basename "$f")"
+          done
 
       - name: Keep the screenshots
         if: always()

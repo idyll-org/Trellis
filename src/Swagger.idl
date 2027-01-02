@@ -118,6 +118,7 @@ indexHtml title document =
   S.concatAll #[
     "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n",
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+    "<link rel=\"icon\" href=\"data:,\">\n",
     "<title>",
     escaped title,
     " - Swagger UI</title>\n<link rel=\"stylesheet\" href=\"" ++ version ++ "/swagger-ui.css\">\n</head>\n<body>\n",
