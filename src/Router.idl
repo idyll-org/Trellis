@@ -44,17 +44,34 @@ use Trellis.Url as Url
 use Trellis.Request (Request, requestMethod, requestPath, captures, rawCaptures, withCaptures, withRawCaptures)
 use Trellis.Response (Response, text, setHeader)
 use Trellis.Halt (Halt, halting)
+use Trellis.Operation (Operation, Parameter, operation)
+use Trellis.Schema (Schema, schemaOf)
 
 -- What a route made of a request: it did not fit, its path fitted but not its
 -- method (and these would have), or it answered.
 @pub
 data Outcome = Missed | Refused (Vector String) | Answered Response
 
--- A route: a function of the request and the path's segments not yet
--- matched, which `router` and `group` give it.
+-- A route: what it says about itself, for an OpenAPI document
+-- (`Trellis.OpenApi`), and a function of the request and the path's segments
+-- not yet matched, which `router` and `group` give it.
 @pub
-Route : Effect -> Type
-Route e = Request -> Vector String -> Outcome ! e
+record Route (e : Effect) = {
+  operations : Vector Operation,
+  answer : Request -> Vector String -> Outcome ! e
+}
+
+-- A route of your own: what it answers, and the operations it is documented
+-- as (none, if it is not to be).
+@pub
+routeOf : Vector Operation -> (Request -> Vector String -> Outcome ! e) -> Route e
+routeOf ops f = Route { operations = ops, answer = f }
+
+-- `f` on each of `r`'s operations: how `Trellis.OpenApi`'s builders say
+-- more about a route.
+@pub
+mapOperations : (Operation -> Operation) -> Route e -> Route e
+mapOperations f r = { r | operations = V.map f r.operations }
 
 -- A pattern's segment.
 data Piece = Word String | Capture String | IntCapture String | Rest String
@@ -139,12 +156,56 @@ withGot got req =
 -- and the rest are this with the method named.
 @pub
 route : String -> String -> (Request -> Response ! {Halt Response | e}) -> Route e
-route method pattern h = routeBy method (piecesOf pattern) h
+route method pattern h =
+  let (path, params) = pathOf pattern
+  in routeOf (V.singleton (operation (S.toLower method) path params)) (routeBy method (piecesOf pattern) (halting h))
+
+-- A route as `route` makes one, for a handler that never stops early
+-- (`Trellis.Halt`), so that it can be made for routes of any effects.
+@pub
+plainRoute : String -> String -> (Request -> Response ! e) -> Route e
+plainRoute method pattern h =
+  let (path, params) = pathOf pattern
+  in routeOf (V.singleton (operation (S.toLower method) path params)) (routeBy method (piecesOf pattern) h)
+
+-- `pattern` as OpenAPI writes a path (`/users/{id}`), and its captures as
+-- path parameters: `:name:int` an integer, the others strings. A `*` with
+-- no name is `{path}`.
+@pub
+pathOf : String -> (String, Vector Parameter)
+pathOf pattern =
+  let pieces = Url.segments pattern
+      parts = V.map pathPart pieces
+  in ("/" ++ S.join "/" (V.toList (V.map fst parts)), V.concatMap paramsOf parts)
+
+pathPart : String -> (String, Maybe Parameter)
+pathPart s =
+  case pieceOf s of
+    Piece.Word w -> (s, Nothing)
+    Piece.Capture name -> ("{" ++ name ++ "}", Just (pathParam name (schemaOf {String})))
+    Piece.IntCapture name -> ("{" ++ name ++ "}", Just (pathParam name (schemaOf {Int})))
+    Piece.Rest name ->
+      let n = if name == "*" then "path" else name
+      in ("{" ++ n ++ "}", Just (pathParam n (schemaOf {String})))
+
+paramsOf : (String, Maybe Parameter) -> Vector Parameter
+paramsOf (s, Just p) = V.singleton p
+paramsOf (s, Nothing) = V.empty
+
+pathParam : String -> Schema -> Parameter
+pathParam name schema =
+  Parameter {
+    paramName = name,
+    location = "path",
+    required = True,
+    paramAbout = "",
+    paramSchema = schema
+  }
 
 routeBy
    : String
   -> Vector Piece
-  -> (Request -> Response ! {Halt Response | e})
+  -> (Request -> Response ! e)
   -> Request
   -> Vector String
   -> Outcome ! e
@@ -154,9 +215,9 @@ routeBy method pieces h req segs =
     Just found ->
       let m = requestMethod req
       in if m == method
-        then Outcome.Answered (halting h (withGot (fst found) req))
+        then Outcome.Answered (h (withGot (fst found) req))
         else if method == "GET" and m == "HEAD"
-          then Outcome.Answered (halting h (withGot (fst found) req))
+          then Outcome.Answered (h (withGot (fst found) req))
           else if method == "GET"
             then Outcome.Refused (V.fromList #["GET", "HEAD"])
             else Outcome.Refused (V.singleton method)
@@ -188,7 +249,7 @@ options pattern h = route "OPTIONS" pattern h
 -- A route for any method.
 @pub
 anyMethod : String -> (Request -> Response ! {Halt Response | e}) -> Route e
-anyMethod pattern h = anyBy (piecesOf pattern) h
+anyMethod pattern h = routeOf V.empty (anyBy (piecesOf pattern) h)
 
 anyBy
    : Vector Piece
@@ -205,7 +266,16 @@ anyBy pieces h req segs =
 -- answers `GET /api/health`. The prefix may capture, as a pattern does.
 @pub
 group : String -> Vector (Route e) -> Route e
-group prefix routes = groupBy (piecesOf prefix) routes
+group prefix routes =
+  routeOf (V.concatMap (under prefix) (V.map Route.operations routes)) (groupBy (piecesOf prefix) routes)
+
+-- `ops`, each under `prefix`'s path, with its parameters first.
+under : String -> Vector Operation -> Vector Operation
+under prefix ops =
+  let (path, params) = pathOf prefix
+      base = if path == "/" then "" else path
+  in V.map (\(o : Operation) ->
+    { o | path = base ++ o.path, params = V.append params o.params }) ops
 
 groupBy : Vector Piece -> Vector (Route e) -> Request -> Vector String -> Outcome ! e
 groupBy pieces routes req segs =
@@ -221,7 +291,7 @@ firstOf routes req segs i allowed =
   case V.get routes i of
     Nothing -> if V.isEmpty allowed then Outcome.Missed else Outcome.Refused allowed
     Just r ->
-      case r req segs of
+      case r.answer req segs of
         Outcome.Answered resp -> Outcome.Answered resp
         Outcome.Refused ms -> firstOf routes req segs (i + 1) (V.append allowed ms)
         Outcome.Missed -> firstOf routes req segs (i + 1) allowed
@@ -237,14 +307,14 @@ router routes req = routerOr notFound routes req
 notFound : Request -> Response
 notFound req = text 404 "not found\n"
 
--- The same, with `notFound` answering what no route fits.
+-- The same, with `fallback` answering what no route fits.
 @pub
 routerOr : (Request -> Response ! e) -> Vector (Route e) -> Request -> Response ! e
-routerOr otherwise routes req =
+routerOr fallback routes req =
   case firstOf routes req (Url.segments (requestPath req)) 0 V.empty of
     Outcome.Answered resp -> resp
     Outcome.Refused ms -> setHeader "Allow" (allowHeader ms) (text 405 "method not allowed\n")
-    Outcome.Missed -> otherwise req
+    Outcome.Missed -> fallback req
 
 -- The methods, each once, in order.
 allowHeader : Vector String -> String

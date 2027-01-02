@@ -1,0 +1,58 @@
+-- Trellis.Operation: what a route says about itself, for the OpenAPI
+-- document: its method and path, its parameters, what it takes and what it
+-- answers. `Trellis.Router` makes one for each route, from its method and
+-- pattern; `Trellis.OpenApi`'s builders (`summary`, `returns`, ...) add the
+-- rest.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Trellis.Schema (Schema)
+
+-- A parameter: its name, where it is (`path`, `query` or `header`),
+-- whether it has to be there, what it is for, and what it looks like.
+@pub
+record Parameter = {
+  paramName : String,
+  location : String,
+  required : Bool,
+  paramAbout : String,
+  paramSchema : Schema
+}
+
+-- An answer: its status, what it means, and what its JSON body looks like,
+-- if it has one.
+@pub
+record Reply = { code : Int, replyAbout : String, content : Maybe Schema }
+
+-- An operation: a method on a path, as OpenAPI writes it (`/users/{id}`).
+-- A `hidden` one is left out of the document.
+@pub
+record Operation = {
+  method : String,
+  path : String,
+  params : Vector Parameter,
+  summary : String,
+  description : String,
+  operationId : String,
+  tags : Vector String,
+  body : Maybe Reply,
+  replies : Vector Reply,
+  hidden : Bool
+}
+
+-- `method` on `path`, with these path parameters, and nothing else said.
+@pub
+operation : String -> String -> Vector Parameter -> Operation
+operation method path params =
+  Operation {
+    method = method,
+    path = path,
+    params = params,
+    summary = "",
+    description = "",
+    operationId = "",
+    tags = V.empty,
+    body = Nothing,
+    replies = V.empty,
+    hidden = False
+  }

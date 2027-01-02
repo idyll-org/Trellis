@@ -1,0 +1,76 @@
+-- Swagger UI and the document, served.
+
+use Std.Test (assertEq, assert)
+use Std.Json as J
+use Std.String as S
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Trellis.Request (Request, request)
+use Trellis.Response (Response, text, responseStatus, responseHeader, responseText)
+use Trellis.Router (get, group, router)
+use Trellis.OpenApi (info, summary)
+use Trellis.Swagger (swagger, swaggerAt, swaggerPolicy, swaggerUiVersion)
+
+hello : Request -> Response
+hello r = text 200 "hello"
+
+app : Request -> Response
+app r =
+  router (swagger (info "Hello <API>" "2.0") (V.singleton (get "/hello" hello |> summary "Says hello"))) r
+
+@test
+theDocumentIsServed : () -> () ! Test
+theDocumentIsServed u =
+  let r = app (request "GET" "/openapi.json")
+      a =
+        assertEq (responseStatus r, responseHeader "Content-Type" r) (200, Just "application/json") "JSON"
+      doc = r |> responseText |> J.parse |> Std.Result.toMaybe |> M.withDefault (J.jNull ())
+      paths = doc |> J.get "paths" |> M.map J.render |> M.withDefault ""
+      b = assert (S.contains "\"/hello\"" paths) "its route"
+  in assertEq (S.contains "swagger" paths or S.contains "openapi" paths) False "and only its route"
+
+@test
+thePageNamesItsAssetsAndPolicy : () -> () ! Test
+thePageNamesItsAssetsAndPolicy u =
+  let r = app (request "GET" "/swagger/")
+      body = responseText r
+      a =
+        assertEq (responseHeader "Content-Security-Policy" r) (Just swaggerPolicy) "its own policy"
+      b =
+        assert (S.contains "data-url=\"../openapi.json\"" body) "the document's URL, from the page"
+      c =
+        assert (S.contains "<title>Hello &lt;API&gt; - Swagger UI</title>" body) "the title, escaped"
+  in assert (S.contains "swagger-ui-bundle.js" body) "the bundle"
+
+@test
+theAssetsAreServed : () -> () ! Test
+theAssetsAreServed u =
+  let js = app (request "GET" ("/swagger/" ++ swaggerUiVersion ++ "/swagger-ui-bundle.js"))
+      css = app (request "GET" ("/swagger/" ++ swaggerUiVersion ++ "/swagger-ui.css"))
+      a =
+        assertEq (responseStatus js, responseHeader "Content-Type" js) (200, Just "text/javascript; charset=utf-8") "the bundle"
+      b = assert (S.byteLength (responseText js) > 1000000) "all of it"
+  in assertEq (responseStatus css, responseHeader "Cache-Control" css) (200, Just "public, max-age=31536000, immutable") "the style, kept for good"
+
+@test
+theBarePageRedirects : () -> () ! Test
+theBarePageRedirects u =
+  let r = app (request "GET" "/swagger")
+  in assertEq (responseStatus r, responseHeader "Location" r) (302, Just "swagger/") "to the page, wherever it is"
+
+@test
+swaggerAtPutsItElsewhere : () -> () ! Test
+swaggerAtPutsItElsewhere u =
+  let other =
+        router (swaggerAt "/docs" "/api/openapi.json" (info "x" "1") (V.singleton (get "/hello" hello)))
+      a = assertEq (responseStatus (other (request "GET" "/api/openapi.json"))) 200 "the document"
+      page = other (request "GET" "/docs/") |> responseText
+  in assert (S.contains "data-url=\"../api/openapi.json\"" page) "the page"
+
+@test
+underAGroupThePageFindsTheDocument : () -> () ! Test
+underAGroupThePageFindsTheDocument u =
+  let grouped =
+        router (V.singleton (group "/api" (swagger (info "x" "1") (V.singleton (get "/hello" hello)))))
+      a = assertEq (responseStatus (grouped (request "GET" "/api/openapi.json"))) 200 "the document"
+  in assert (S.contains "data-url=\"../openapi.json\"" (responseText (grouped (request "GET" "/api/swagger/")))) "reached from the page"

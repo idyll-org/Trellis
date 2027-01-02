@@ -1,7 +1,8 @@
 # What `main` has to pass: the package's tests on each of Idyll's runtimes,
-# Glade (the default) and Silo (`--release`), the example's tests, and the
+# Glade (the default) and Silo (`--release`), the examples' tests, and the
 # formatter with nothing to change. The tests serve on 127.0.0.1 and reach
-# nothing outside the runner.
+# nothing outside the runner. `swagger-ui` runs the example and tries its
+# Swagger UI in Chromium on a virtual display (Xvfb), and keeps screenshots.
 
 name: ci
 
@@ -10,6 +11,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      print-screenshots:
+        description: Also print the Swagger UI screenshots in the log, as base64
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -45,5 +51,64 @@ jobs:
         run: idyll test
       - name: Test (Silo)
         run: idyll test --release
-      - name: Test the example
-        run: cd examples/Notes && idyll test
+      - name: Test the examples
+        run: |
+          (cd examples/Notes && idyll test)
+          (cd examples/Schemas && idyll test)
+
+  swagger-ui:
+    name: swagger-ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Idyll
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/idyll-org/Idyll/master/scripts/install.sh | sh
+          echo "$HOME/.idyll/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright and Chromium
+        working-directory: .github/swagger
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Start the example
+        run: |
+          cd examples/Notes
+          idyll build
+          PORT=8080 nohup idyll run > "$RUNNER_TEMP/notes.log" 2>&1 &
+          for i in $(seq 90); do
+            curl -sf http://127.0.0.1:8080/openapi.json > /dev/null && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/notes.log"
+          exit 1
+
+      - name: Try Swagger UI
+        run: xvfb-run -a node .github/swagger/check.mjs http://127.0.0.1:8080
+
+      # For whoever can read the log but not the artifact: each picture as
+      # base64, between markers.
+      - name: Print the screenshots
+        if: always() && inputs.print-screenshots
+        run: |
+          for f in .github/swagger/shots/*.png; do
+            echo "=== BEGIN $(basename "$f")"
+            base64 -w 0 "$f"
+            echo
+            echo "=== END $(basename "$f")"
+          done
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swagger-ui-screenshots
+          path: .github/swagger/shots/
+          if-no-files-found: ignore

@@ -1,0 +1,9 @@
+{
+  "name": "trellis-swagger-check",
+  "private": true,
+  "description": "Opens the Notes example's Swagger UI in Chromium and tries its API, for CI.",
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

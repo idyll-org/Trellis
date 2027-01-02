@@ -1,0 +1,6 @@
+[package]
+name = "Schemas"
+version = "0.1.0"
+
+[dependencies]
+Trellis = { path = "../.." }

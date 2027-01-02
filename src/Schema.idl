@@ -1,0 +1,186 @@
+-- Trellis.Schema: what a value looks like, as JSON Schema, for an API's
+-- OpenAPI document.
+--
+--   @derive(ToSchema)
+--   record Note = { id : Int, text : String, tags : Vector String, due : Maybe String }
+--
+--   schemaOf {Note}    -- `$ref` to the component `Note`
+--
+-- A type says what it looks like with `ToSchema`. Std's types have
+-- instances here; a record, or a data type whose constructors have no
+-- fields, gets one with `@derive(ToSchema)`; anything else is written by
+-- hand, with `object`, `named`, `enumOf` and `plain`.
+--
+-- A record's field that is a `Maybe` may be left out, and may be `null`;
+-- every other field is required. A type with a name (what the derive writes)
+-- is a component of the document, which the schemas that use it refer to by
+-- `$ref`, so a type may name itself, through a `Vector` or a `Maybe`.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.Array (Array)
+use Std.Tuple (fst, snd)
+use Std.Collections.List as L
+
+-- A schema. `Plain` is JSON Schema's keywords as they are written
+-- (`"type": "integer"`); the rest are put together from other schemas.
+-- `Named` is a component: its name, and its schema, which is only worked
+-- out when the document is, so that a type may refer to itself.
+@pub
+data Schema
+  = Plain (Vector (String, Json))
+  | ArrayOf Schema
+  | Nullable Schema
+  | Object (Vector (String, Schema)) (Vector String)
+  | Named String (() -> Schema)
+
+-- What a value of `a` looks like: `schemaOf {Note}`.
+@pub
+trait ToSchema (a : Type) where
+  schemaOf : Schema
+
+-- A schema of JSON Schema's keywords.
+@pub
+plain : Vector (String, Json) -> Schema
+plain = Schema.Plain
+
+-- A schema of one type, with a format: `typed "integer" "int64"`.
+typed : String -> String -> Schema
+typed t format = Schema.Plain (V.fromList #[("type", J.jString t), ("format", J.jString format)])
+
+-- A schema of one type.
+@pub
+ofType : String -> Schema
+ofType t = Schema.Plain (V.singleton ("type", J.jString t))
+
+-- An object of these fields, in this order. A field whose schema is
+-- `Nullable` (a `Maybe`) is not required; the rest are.
+@pub
+object : Vector (String, Schema) -> Schema
+object fields =
+  Schema.Object
+    fields
+    (fields |> V.filter (\(f : (String, Schema)) -> isRequired (snd f)) |> V.map fst)
+
+-- Whether a field or parameter of this schema has to be there: all but a
+-- `Maybe`'s do.
+@pub
+isRequired : Schema -> Bool
+isRequired (Schema.Nullable s) = False
+isRequired s = True
+
+-- What a `Maybe`'s schema is of, or the schema itself: a query parameter's,
+-- where `null` means nothing.
+@pub
+unwrapped : Schema -> Schema
+unwrapped (Schema.Nullable s) = s
+unwrapped s = s
+
+-- A component called `name`, described by what `schema` answers.
+@pub
+named : String -> (() -> Schema) -> Schema
+named = Schema.Named
+
+-- One of these strings.
+@pub
+enumOf : Vector String -> Schema
+enumOf names =
+  Schema.Plain (V.fromList #[
+    ("type", J.jString "string"),
+    ("enum", J.jArray (V.map J.jString names))
+  ])
+
+-- Anything at all.
+@pub
+anyValue : Schema
+anyValue = Schema.Plain V.empty
+
+instance ToSchema Int where
+  schemaOf = typed "integer" "int64"
+
+instance ToSchema Nat where
+  schemaOf = Schema.Plain (V.fromList #[("type", J.jString "integer"), ("minimum", J.jInt 0)])
+
+instance ToSchema Float where
+  schemaOf = typed "number" "double"
+
+instance ToSchema String where
+  schemaOf = ofType "string"
+
+instance ToSchema Char where
+  schemaOf =
+    Schema.Plain (V.fromList #[
+      ("type", J.jString "string"),
+      ("minLength", J.jInt 1),
+      ("maxLength", J.jInt 1)
+    ])
+
+instance ToSchema Bool where
+  schemaOf = ofType "boolean"
+
+instance ToSchema () where
+  schemaOf = ofType "null"
+
+instance ToSchema Json where
+  schemaOf = anyValue
+
+instance ToSchema a => ToSchema (Maybe a) where
+  schemaOf = Schema.Nullable (schemaOf {a})
+
+instance ToSchema a => ToSchema (Vector a) where
+  schemaOf = Schema.ArrayOf (schemaOf {a})
+
+instance ToSchema a => ToSchema (List a) where
+  schemaOf = Schema.ArrayOf (schemaOf {a})
+
+instance ToSchema a => ToSchema (Array a) where
+  schemaOf = Schema.ArrayOf (schemaOf {a})
+
+-- --- as JSON -------------------------------------------------------------------
+
+-- `s` as JSON Schema, a component by its `$ref`.
+@pub
+@terminating
+schemaJson : Schema -> Json
+schemaJson (Schema.Plain kvs) = J.jObject kvs
+schemaJson (Schema.ArrayOf s) =
+  J.jObject (V.fromList #[("type", J.jString "array"), ("items", schemaJson s)])
+schemaJson (Schema.Nullable s) =
+  J.jObject (V.singleton ("anyOf", J.jArray (V.fromList #[
+    schemaJson s,
+    schemaJson (ofType "null")
+  ])))
+schemaJson (Schema.Object fields required) =
+  let props = J.jObject (V.map (\(f : (String, Schema)) -> (fst f, schemaJson (snd f))) fields)
+      kvs = V.fromList #[("type", J.jString "object"), ("properties", props)]
+  in J.jObject (if V.isEmpty required
+    then kvs
+    else V.pushBack kvs ("required", J.jArray (V.map J.jString required)))
+schemaJson (Schema.Named name s) =
+  J.jObject (V.singleton ("$ref", J.jString ("#/components/schemas/" ++ name)))
+
+-- The components that `schemas` name, each once, with what they name in
+-- turn, in the order they are first met: `components.schemas`.
+@pub
+components : Vector Schema -> Vector (String, Json)
+components schemas = collect (V.toList schemas) V.empty
+
+-- The schemas a schema is made of, one level down.
+parts : Schema -> List Schema
+parts (Schema.Plain kvs) = Nil
+parts (Schema.ArrayOf s) = s :: Nil
+parts (Schema.Nullable s) = s :: Nil
+parts (Schema.Object fields required) = fields |> V.map snd |> V.toList
+parts (Schema.Named name s) = Nil
+
+-- What is left to look at, and what has been found. Each name is expanded
+-- once, and there are finitely many, so this ends.
+@terminating
+collect : List Schema -> Vector (String, Json) -> Vector (String, Json)
+collect Nil found = found
+collect (Schema.Named name s :: rest) found
+  | V.any (\(c : (String, Json)) -> fst c == name) found = collect rest found
+  | otherwise = let body = s () in collect (body :: rest) (V.pushBack found (name, schemaJson body))
+collect (s :: rest) found = collect (L.append (parts s) rest) found

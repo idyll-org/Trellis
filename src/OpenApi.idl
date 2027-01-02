@@ -1,0 +1,314 @@
+-- Trellis.OpenApi: an OpenAPI 3.1 document, from the routes an application
+-- already has.
+--
+--   routes =
+--     V.fromList #[
+--       get "/api/notes" list |> summary "Every note" |> returns {Vector Note} 200 "The notes",
+--       post "/api/notes" create
+--         |> summary "A new note"
+--         |> accepts {NewNote} "What it says"
+--         |> returns {Note} 201 "The note"
+--         |> responds 422 "It says nothing",
+--       get "/api/notes/:id:int" one |> returns {Note} 200 "The note" |> responds 404 "No such note"
+--     ]
+--
+--   openApi (info "Notes" "1.0.0") routes    -- the document, as JSON
+--
+-- Each route is already an operation, its method and path from its
+-- pattern, and its captures path parameters: `:id:int` an integer, the
+-- rest strings. A group's prefix comes before its routes' paths, and its
+-- captures before their parameters. What the pattern can't say, the
+-- builders do: `summary`, `describe`, `tag`, `operationId`, `query`,
+-- `accepts` (a JSON body), `returns` (an answer with a JSON body),
+-- `responds` (one without), `fails` (a `jsonError`) and `hidden`. Each is a function from a route to
+-- a route, so it goes after the route with `|>`, and said of a group it is
+-- said of every route in it. An operation that says nothing of its answers
+-- is documented as answering `200`.
+--
+-- Bodies are JSON, described by their type's `ToSchema` (`Trellis.Schema`;
+-- `@derive(ToSchema)` writes one for a record). The document lists each
+-- type with a name once, under `components.schemas`. `anyMethod` routes are
+-- not in it: OpenAPI has no operation for every method. To serve it, and
+-- Swagger UI over it, see `Trellis.Swagger`.
+
+use Std.Json as J
+use Std.Json (Json)
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bool (not)
+use Std.Char as C
+use Std.Collections.List as L
+use Std.Tuple (fst, snd)
+use Std.Http (reason)
+use Trellis.Router (Route, mapOperations)
+use Trellis.Operation (Operation, Parameter, Reply)
+use Trellis.Schema (Schema, ToSchema, schemaOf, schemaJson, components, isRequired, unwrapped)
+use Trellis.Schema as Schema
+
+-- --- saying more about a route -------------------------------------------------
+
+-- A line on what the route does.
+@pub
+summary : String -> Route e -> Route e
+summary s = mapOperations (\(o : Operation) -> { o | summary = s })
+
+-- More on what it does, as CommonMark.
+@pub
+describe : String -> Route e -> Route e
+describe s = mapOperations (\(o : Operation) -> { o | description = s })
+
+-- A tag, which Swagger UI groups operations under.
+@pub
+tag : String -> Route e -> Route e
+tag t = mapOperations (\(o : Operation) -> { o | tags = V.pushBack o.tags t })
+
+-- The operation's name, which clients generated from the document use. One
+-- that is not given one is named for its method and path: `getApiNotesId`
+-- for `GET /api/notes/{id}`.
+@pub
+operationId : String -> Route e -> Route e
+operationId name = mapOperations (\(o : Operation) -> { o | operationId = name })
+
+-- A query parameter, `name`, of type `a`: required unless `a` is a `Maybe`.
+@pub
+query : {a : Type} -> {e : Effect} -> ToSchema a => String -> String -> Route e -> Route e
+query name about =
+  let s = schemaOf {a}
+      p =
+        Parameter {
+          paramName = name,
+          location = "query",
+          required = isRequired s,
+          paramAbout = about,
+          paramSchema = unwrapped s
+        }
+  in mapOperations (\(o : Operation) -> { o | params = V.pushBack o.params p })
+
+-- A JSON body, of type `a`, that the route takes.
+@pub
+accepts : {a : Type} -> {e : Effect} -> ToSchema a => String -> Route e -> Route e
+accepts about =
+  let b = Reply { code = 0, replyAbout = about, content = Just (schemaOf {a}) }
+  in mapOperations (\(o : Operation) -> { o | body = Just b })
+
+-- An answer with status `code` and a JSON body of type `a`.
+@pub
+returns : {a : Type} -> {e : Effect} -> ToSchema a => Int -> String -> Route e -> Route e
+returns code about =
+  replying (Reply { code = code, replyAbout = about, content = Just (schemaOf {a}) })
+
+-- An answer with status `code` and no body (or none worth describing).
+@pub
+responds : Int -> String -> Route e -> Route e
+responds code about = replying (Reply { code = code, replyAbout = about, content = Nothing })
+
+-- An answer `jsonError` makes: status `code`, and a body `{"error": "..."}`.
+@pub
+fails : Int -> String -> Route e -> Route e
+fails code about = replying (Reply { code = code, replyAbout = about, content = Just errorSchema })
+
+-- `{"error": "..."}`, the component `JsonError`.
+@pub
+errorSchema : Schema
+errorSchema =
+  Schema.named "JsonError" (\(u : ()) -> Schema.object (V.singleton ("error", schemaOf {String})))
+
+replying : Reply -> Route e -> Route e
+replying r =
+  mapOperations (\(o : Operation) ->
+    { o | replies = V.pushBack (V.filter (\(x : Reply) -> x.code != r.code) o.replies) r })
+
+-- Left out of the document.
+@pub
+hidden : Route e -> Route e
+hidden = mapOperations (\(o : Operation) -> { o | hidden = True })
+
+-- --- the document ----------------------------------------------------------------
+
+-- What the document says of the API as a whole.
+@pub
+record ApiInfo = { title : String, version : String, about : String }
+
+-- An API called `title`, at `version` (the API's, not OpenAPI's).
+@pub
+info : String -> String -> ApiInfo
+info title version = ApiInfo { title = title, version = version, about = "" }
+
+-- The same, with a description, as CommonMark.
+@pub
+withAbout : String -> ApiInfo -> ApiInfo
+withAbout s i = { i | about = s }
+
+-- The OpenAPI document of `routes`.
+@pub
+openApi : ApiInfo -> Vector (Route e) -> Json
+openApi i routes =
+  let ops = routes |> V.concatMap Route.operations |> documented |> V.foldl named V.empty
+      schemas = V.concatMap schemasOf ops
+      base =
+        V.fromList #[
+          ("openapi", J.jString "3.1.0"),
+          ("info", infoJson i),
+          ("paths", J.jObject (pathsOf ops))
+        ]
+      cs = components schemas
+  in J.jObject (if V.isEmpty cs
+    then base
+    else V.pushBack base ("components", J.jObject (V.singleton ("schemas", J.jObject cs))))
+
+infoJson : ApiInfo -> Json
+infoJson i =
+  J.jObject (withText "description" i.about (V.fromList #[
+    ("title", J.jString i.title),
+    ("version", J.jString i.version)
+  ]))
+
+-- `kvs`, and `name` if `s` says anything.
+withText : String -> String -> Vector (String, Json) -> Vector (String, Json)
+withText name s kvs
+  | S.isEmpty s = kvs
+  | otherwise = V.pushBack kvs (name, J.jString s)
+
+-- The operations the document lists: not hidden, of a method OpenAPI has,
+-- and the first for each method and path, as the router tries them.
+documented : Vector Operation -> Vector Operation
+documented = V.filter listed >> V.foldl firstOfEach V.empty
+
+listed : Operation -> Bool
+listed o = not o.hidden and L.any (\(m : String) -> m == o.method) standardMethods
+
+standardMethods : List String
+standardMethods =
+  "get" :: "put" :: "post" :: "delete" :: "options" :: "head" :: "patch" :: "trace" :: Nil
+
+firstOfEach : Vector Operation -> Operation -> Vector Operation
+firstOfEach acc o
+  | V.any (\(x : Operation) -> x.method == o.method and x.path == o.path) acc = acc
+  | otherwise = V.pushBack acc o
+
+-- `o`, with an id none of `acc` has: its own, or one from its method and
+-- path, with a number after it where that is taken (`getAB2`).
+named : Vector Operation -> Operation -> Vector Operation
+named acc o =
+  let taken = V.map Operation.operationId acc
+      wanted = idOf o
+  in V.pushBack acc { o | operationId = unique taken wanted wanted 2 }
+
+@terminating
+unique : Vector String -> String -> String -> Int -> String
+unique taken wanted candidate n
+  | V.any (\(t : String) -> t == candidate) taken =
+    unique taken wanted (wanted ++ showInt n) (n + 1)
+  | otherwise = candidate
+
+-- The schemas an operation uses.
+schemasOf : Operation -> Vector Schema
+schemasOf o =
+  let bodies = V.append (contentOf o.body) (V.concatMap (Reply.content >> maybeOne) o.replies)
+  in V.append (V.map Parameter.paramSchema o.params) bodies
+
+contentOf : Maybe Reply -> Vector Schema
+contentOf (Just r) = maybeOne r.content
+contentOf Nothing = V.empty
+
+maybeOne : Maybe Schema -> Vector Schema
+maybeOne (Just s) = V.singleton s
+maybeOne Nothing = V.empty
+
+-- Each path once, in the order first met, with its operations.
+pathsOf : Vector Operation -> Vector (String, Json)
+pathsOf ops =
+  let paths =
+        V.foldl (\(acc : Vector String) (o : Operation) ->
+          if V.any (\(p : String) -> p == o.path) acc
+            then acc
+            else V.pushBack acc o.path) V.empty ops
+  in V.map (\(p : String) ->
+    (p, J.jObject (ops |> V.filter (\(o : Operation) -> o.path == p) |> V.map operationJson))) paths
+
+operationJson : Operation -> (String, Json)
+operationJson o =
+  let kvs =
+        V.empty
+          |> withText "summary" o.summary
+          |> withText "description" o.description
+          |> withText "operationId" o.operationId
+          |> withTags o.tags
+          |> withParams o.params
+          |> withBody o.body
+  in (o.method, J.jObject (V.pushBack kvs ("responses", J.jObject (repliesOf o.replies))))
+
+-- The operation's id: the one it was given, or its method and the words of
+-- its path, `getApiNotesId` for `GET /api/notes/{id}`.
+idOf : Operation -> String
+idOf o
+  | S.isEmpty o.operationId =
+    o.method ++ S.concatAll (L.map capitalised (words (S.chars o.path) Nil Nil))
+  | otherwise = o.operationId
+
+-- The runs of letters and digits in `cs`, in order.
+@terminating
+words : List Char -> List Char -> List String -> List String
+words Nil w acc = L.reverse (flush w acc)
+words (c :: cs) w acc
+  | C.isAlphaNum c = words cs (c :: w) acc
+  | otherwise = words cs Nil (flush w acc)
+
+flush : List Char -> List String -> List String
+flush Nil acc = acc
+flush w acc = S.fromChars (L.reverse w) :: acc
+
+capitalised : String -> String
+capitalised w =
+  case S.chars w of
+    c :: cs -> S.fromChars (C.toUpper c :: cs)
+    Nil -> w
+
+withTags : Vector String -> Vector (String, Json) -> Vector (String, Json)
+withTags ts kvs
+  | V.isEmpty ts = kvs
+  | otherwise = V.pushBack kvs ("tags", J.jArray (V.map J.jString ts))
+
+withParams : Vector Parameter -> Vector (String, Json) -> Vector (String, Json)
+withParams ps kvs
+  | V.isEmpty ps = kvs
+  | otherwise = V.pushBack kvs ("parameters", J.jArray (V.map paramJson ps))
+
+paramJson : Parameter -> Json
+paramJson p =
+  let kvs =
+        V.fromList #[
+          ("name", J.jString p.paramName),
+          ("in", J.jString p.location),
+          ("required", J.jBool p.required)
+        ]
+  in J.jObject (V.pushBack (withText "description" p.paramAbout kvs) ("schema", schemaJson p.paramSchema))
+
+withBody : Maybe Reply -> Vector (String, Json) -> Vector (String, Json)
+withBody (Just r) kvs =
+  let b =
+        V.fromList #[("required", J.jBool True)]
+          |> withText "description" r.replyAbout
+          |> withContent r.content
+  in V.pushBack kvs ("requestBody", J.jObject b)
+withBody Nothing kvs = kvs
+
+-- A JSON body, if there is one.
+withContent : Maybe Schema -> Vector (String, Json) -> Vector (String, Json)
+withContent (Just s) kvs =
+  let media =
+        J.jObject (V.singleton ("application/json", J.jObject (V.singleton ("schema", schemaJson s))))
+  in V.pushBack kvs ("content", media)
+withContent Nothing kvs = kvs
+
+repliesOf : Vector Reply -> Vector (String, Json)
+repliesOf rs
+  | V.isEmpty rs =
+    V.singleton ("200", replyJson (Reply { code = 200, replyAbout = "", content = Nothing }))
+  | otherwise = V.map (\(r : Reply) -> (showInt r.code, replyJson r)) rs
+
+replyJson : Reply -> Json
+replyJson r =
+  let about = if S.isEmpty r.replyAbout then reason r.code else r.replyAbout
+  in J.jObject (withContent r.content (V.singleton ("description", J.jString about)))

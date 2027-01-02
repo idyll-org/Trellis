@@ -1,0 +1,66 @@
+-- `@derive(ToSchema)`, run as the compiler runs it, on declarations written
+-- out as the compiler reflects them. (A derive can't be used in its own
+-- package: `examples/Notes` and `examples/Schemas` use it as written.)
+
+use Std.Test (assertEq, assert)
+use Std.String as S
+use Std.Elab
+use Trellis.Derive (deriveSchema)
+
+-- What the derive wrote, or why it gave up.
+derived : Data -> Result String String
+derived d =
+  case runDerive deriveSchema d 0 of
+    Ok (warnings, source, next) -> Ok source
+    Err (Failure at why) -> Err why
+
+name : String -> Term
+name n = Term.Var (Name.Local n)
+
+field : String -> Term -> Term -> Term
+field n ty rest = Term.Pi (Just n) Icit.Explicit Nothing ty rest
+
+record : String -> Term -> Data
+record n ty = Data Nil Visibility.Public n Nil (Ctor.Sig Nil n ty :: Nil)
+
+@test
+aRecordIsAnObject : () -> () ! Test
+aRecordIsAnObject u =
+  let d =
+        record "Note" (field "id" (name "Int") (field "tags" (Term.App (name "Vector") (name "String")) (name "Note")))
+  in case derived d of
+    Ok source ->
+      let a = assert (S.contains "Trellis.Schema.named \"Note\"" source) "a component"
+      in assert (S.contains "(\"tags\", Trellis.Schema.schemaOf {" source) "each field by its type"
+    Err why -> assertEq why "" "derived"
+
+@test
+constructorsWithoutFieldsAreAnEnum : () -> () ! Test
+constructorsWithoutFieldsAreAnEnum u =
+  let d =
+        Data Nil Visibility.Public "Colour" Nil (Ctor Nil "Red" Nil :: Ctor Nil "Green" Nil :: Nil)
+  in case derived d of
+    Ok source ->
+      assert (S.contains "enumOf (Std.Collections.Vector.fromList #[\"Red\", \"Green\"])" source) "their names"
+    Err why -> assertEq why "" "derived"
+
+-- Whether the derive refused `d`, saying `words`.
+refused : Data -> String -> () ! Test
+refused d words =
+  case derived d of
+    Ok source -> assertEq source "" "refused"
+    Err why -> assert (S.contains words why) why
+
+@test
+otherShapesAreRefused : () -> () ! Test
+otherShapesAreRefused u =
+  let a =
+        refused (Data Nil Visibility.Public "Shape" Nil (Ctor Nil "Dot" Nil :: Ctor Nil "Circle" (name "Int" :: Nil) :: Nil)) "constructors have fields"
+      b =
+        refused (Data Nil Visibility.Public "Page" (Param "a" Nothing :: Nil) Nil) "has parameters"
+      c =
+        refused (record "W" (field "x" (name "a") (Term.App (name "W") (name "a")))) "has parameters"
+      d =
+        refused (record "Box" (Term.Pi Nothing Icit.Explicit Nothing (name "Int") (name "Box"))) "have no names"
+      pair = Term.App (Term.App (name ",") (name "Int")) (name "String")
+  in refused (record "P" (field "pair" pair (name "P"))) "tuple"

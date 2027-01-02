@@ -1,0 +1,59 @@
+-- Schemas: what `@derive(ToSchema)` writes for a record, a record that
+-- names itself, and an enum, checked through the OpenAPI document of a
+-- route that answers them.
+--
+--   cd examples/Schemas
+--   idyll test
+
+use Trellis.*
+use Std.Json as J
+use Std.Json (Json)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Test (assertEq)
+
+@derive(ToSchema)
+data Colour = Red | Green | Blue
+
+-- A tree of labels: a record whose field names itself.
+@derive(ToSchema)
+record Node = {
+  label : String,
+  colour : Colour,
+  children : Vector (Maybe Node),
+  weight : Maybe Float
+}
+
+answer : Request -> Response
+answer r = text 200 "ok"
+
+doc : Json
+doc =
+  openApi (info "Schemas" "1") (V.singleton (Trellis.Router.get "/tree" answer |> returns {Node} 200 "A tree"))
+
+-- A component, rendered.
+component : String -> String
+component name =
+  doc
+    |> J.get "components"
+    |> M.andThen (J.get "schemas")
+    |> M.andThen (J.get name)
+    |> M.map J.render
+    |> M.withDefault "missing"
+
+main : () -> () ! Eff
+main u = putStrLn (J.render doc)
+
+@test
+aRecordNamingItselfIsOneComponent : () -> () ! Test
+aRecordNamingItselfIsOneComponent u =
+  assertEq
+    (component "Node")
+    "{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\"},\"colour\":{\"$ref\":\"#/components/schemas/Colour\"},\"children\":{\"type\":\"array\",\"items\":{\"anyOf\":[{\"$ref\":\"#/components/schemas/Node\"},{\"type\":\"null\"}]}},\"weight\":{\"anyOf\":[{\"type\":\"number\",\"format\":\"double\"},{\"type\":\"null\"}]}},\"required\":[\"label\",\"colour\",\"children\"]}"
+    "Node"
+
+@test
+anEnumIsItsNames : () -> () ! Test
+anEnumIsItsNames u =
+  assertEq (component "Colour") "{\"type\":\"string\",\"enum\":[\"Red\",\"Green\",\"Blue\"]}" "Colour"
