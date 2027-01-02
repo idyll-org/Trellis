@@ -2,7 +2,7 @@
 --
 --   main : () -> () ! Eff
 --   main u = case serve (withPort 8080 defaults) app of
---     Err why -> putStrLn ("cannot serve: " ++ why)
+--     Err why -> println ("cannot serve: " ++ why)
 --     Ok v -> ()
 --
 -- Each connection is answered on a green thread of its own, a request at a
@@ -64,7 +64,8 @@ use Std.Http as Http
 use Std.Log as Log
 use Std.Thread as Thread
 use Std.Time as Time
-use Std.Stm (newTVarIO, atomically, readTVar, writeTVar, readTVarIO)
+use Std.Stm as Stm
+use Std.Stm (atomically)
 use Std.String as S
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -73,7 +74,8 @@ use Std.Maybe as M
 use Std.Bool (not)
 use Std.Num.Int (max, min)
 use Std.Tuple (fst, snd)
-use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength, bytesSlice, bytesConcat)
+use Std.Bytes as Bytes
+use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Url (byteAt, allBytes, anyByte, digitByte, tokenByte, isToken, hexValue)
 use Trellis.Request (Request, requestOf, requestMethod, requestPath)
 use Trellis.Response (Response, Body, checkResponse, text, responseHeader, responseStatus, responseHeaders, responseBody)
@@ -164,7 +166,7 @@ serve cfg h =
 -- it as `Thread.spawn (\u -> Http.onItsOwn (\v -> serveOn cfg l h))`.
 @pub
 serveOn : Config -> Listener -> (Request -> Response ! Eff) -> () ! Eff
-serveOn cfg l h = acceptFrom cfg l h (newTVarIO 0)
+serveOn cfg l h = acceptFrom cfg l h (Stm.newNow 0)
 
 -- `open` counts the connections being answered.
 @terminating
@@ -181,7 +183,7 @@ acceptFrom cfg l h open
               w = sleep 100
           in acceptFrom cfg l h open
       Ok accepted ->
-        let v = atomically (\(u : ()) -> writeTVar open (readTVar open + 1))
+        let v = atomically (\(u : ()) -> Stm.write open (Stm.read open + 1))
             w = Thread.spawn (\(u : ()) -> supervise cfg (fst accepted) (snd accepted) h open)
         in acceptFrom cfg l h open
 
@@ -198,7 +200,7 @@ closed l =
 roomFor : Config -> Listener -> TVar Int -> Bool ! Eff
 roomFor cfg l open
   | cfg.maxConnections <= 0 = True
-  | readTVarIO open < cfg.maxConnections = True
+  | Stm.readNow open < cfg.maxConnections = True
   | closed l = False
   | otherwise = let u = sleep Watch.every in roomFor cfg l open
 
@@ -221,7 +223,7 @@ supervise cfg s peer h open =
       w = watch cfg t tk events "" 0
       c = Thread.cancel clock
       x = Net.close s
-  in atomically (\(u : ()) -> writeTVar open (readTVar open - 1))
+  in atomically (\(u : ()) -> Stm.write open (Stm.read open - 1))
 
 @terminating
 ticking : Channel Event -> () ! Runtime
@@ -270,8 +272,8 @@ asHttp h r =
       in if method == "HEAD"
         then Http.Response.Response
           (responseStatus resp)
-          (V.pushBack own ("Content-Length", gathered |> snd |> bytesLength |> showInt))
-          bytesEmpty
+          (V.pushBack own ("Content-Length", gathered |> snd |> Bytes.length |> showInt))
+          Bytes.empty
         else Http.Response.Response (responseStatus resp) own (snd gathered)
 
 -- A response and its body's bytes, a stream gathered.
@@ -303,7 +305,7 @@ drain next parts got
   | got > gatherMost = Nothing
   | otherwise =
     case next () of
-      Just chunk -> drain next (V.pushBack parts chunk) (got + bytesLength chunk)
+      Just chunk -> drain next (V.pushBack parts chunk) (got + Bytes.length chunk)
       Nothing -> Just (joinBytes parts)
 
 -- --- reading a request -------------------------------------------------------
@@ -325,7 +327,7 @@ refuse status why = Err (Failure.Refuse status why)
 @terminating
 blankAt : Array UInt8 -> Int -> Maybe Int
 blankAt b i
-  | i + 3 >= bytesLength b = Nothing
+  | i + 3 >= Bytes.length b = Nothing
   | byteAt b i == 13 and byteAt b (i + 1) == 10 and byteAt b (i + 2) == 13 and byteAt b (i + 3) == 10 =
     Just i
   | otherwise = blankAt b (i + 1)
@@ -334,8 +336,8 @@ blankAt b i
 -- past the request before.
 readHead : Config -> Stream -> Array UInt8 -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 readHead cfg s have
-  | bytesLength have == 0 = headFrom cfg s V.empty 0 bytesEmpty
-  | otherwise = headWith cfg s V.empty 0 bytesEmpty have
+  | Bytes.length have == 0 = headFrom cfg s V.empty 0 Bytes.empty
+  | otherwise = headWith cfg s V.empty 0 Bytes.empty have
 
 -- `parts` are the `total` bytes so far, `tail` the last three of them.
 @terminating
@@ -350,7 +352,7 @@ headFrom cfg s parts total tail =
   case Net.read s 16384 of
     Err why -> Err Failure.Gone
     Ok more ->
-      if bytesLength more == 0 then Err Failure.Gone else headWith cfg s parts total tail more
+      if Bytes.length more == 0 then Err Failure.Gone else headWith cfg s parts total tail more
 
 -- The same, with `more` just read: only it, and the three bytes before it,
 -- are looked through for the blank line.
@@ -364,19 +366,19 @@ headWith
   -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 headWith cfg s parts total tail more =
-  let window = bytesConcat tail more
+  let window = Bytes.append tail more
       all = V.pushBack parts more
   in case blankAt window 0 of
     Just k ->
-      let i = total - bytesLength tail + k
+      let i = total - Bytes.length tail + k
       in if i > cfg.maxHead
         then refuse 431 "the request's head is too large"
-        else let b = joinBytes all in Ok (bytesSlice b 0 i, bytesSlice b (i + 4) (bytesLength b))
+        else let b = joinBytes all in Ok (Bytes.slice b 0 i, Bytes.slice b (i + 4) (Bytes.length b))
     Nothing ->
-      let now = total + bytesLength more
+      let now = total + Bytes.length more
       in if now > cfg.maxHead
         then refuse 431 "the request's head is too large"
-        else headFrom cfg s all now (bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window))
+        else headFrom cfg s all now (Bytes.slice window (max 0 (Bytes.length window - 3)) (Bytes.length window))
 
 -- Exactly `n` bytes from `buf` at `at`, reading what is missing, and where
 -- the reader is then.
@@ -387,12 +389,12 @@ takeBytes
   -> Int
   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
 takeBytes s buf at n
-  | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
+  | Bytes.length buf - at >= n = Ok (Bytes.slice buf at (at + n), buf, at + n)
   | otherwise =
-    let first = bytesSlice buf at (bytesLength buf)
-    in case gather s (V.singleton first) (bytesLength first) n of
+    let first = Bytes.slice buf at (Bytes.length buf)
+    in case gather s (V.singleton first) (Bytes.length first) n of
       Err f -> Err f
-      Ok b -> Ok (bytesSlice b 0 n, b, n)
+      Ok b -> Ok (Bytes.slice b 0 n, b, n)
 
 -- Pieces read until there are at least `n` bytes, joined.
 @terminating
@@ -403,15 +405,15 @@ gather s parts got n
     case Net.read s (max 16384 (min 1048576 (n - got))) of
       Err why -> Err Failure.Gone
       Ok more ->
-        if bytesLength more == 0
+        if Bytes.length more == 0
           then Err Failure.Gone
-          else gather s (V.pushBack parts more) (got + bytesLength more) n
+          else gather s (V.pushBack parts more) (got + Bytes.length more) n
 
 -- Where the first `\r\n` at or after `i` starts.
 @terminating
 lineEndAt : Array UInt8 -> Int -> Maybe Int
 lineEndAt b i
-  | i + 1 >= bytesLength b = Nothing
+  | i + 1 >= Bytes.length b = Nothing
   | byteAt b i == 13 and byteAt b (i + 1) == 10 = Just i
   | otherwise = lineEndAt b (i + 1)
 
@@ -431,17 +433,17 @@ line s buf at from most =
     Just i ->
       if i - at > most
         then refuse 400 "a line of the body is too long"
-        else Ok (bytesSlice buf at i, buf, i + 2)
+        else Ok (Bytes.slice buf at i, buf, i + 2)
     Nothing ->
-      if bytesLength buf - at > most
+      if Bytes.length buf - at > most
         then refuse 400 "a line of the body is too long"
         else case Net.read s 16384 of
           Err why -> Err Failure.Gone
           Ok more ->
-            if bytesLength more == 0
+            if Bytes.length more == 0
               then Err Failure.Gone
-              else let pending = bytesSlice buf at (bytesLength buf)
-                   in line s (bytesConcat pending more) 0 (max 0 (bytesLength pending - 1)) most
+              else let pending = Bytes.slice buf at (Bytes.length buf)
+                   in line s (Bytes.append pending more) 0 (max 0 (Bytes.length pending - 1)) most
 
 -- A chunked body, joined, and what came after it; refused once it is more
 -- than `cfg`'s `maxBody`.
@@ -472,14 +474,14 @@ chunks cfg s buf at parts total =
           | size == 0 ->
             case trailer cfg s buf1 at1 0 of
               Err f -> Err f
-              Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
+              Ok (buf2, at2) -> Ok (joinBytes parts, Bytes.slice buf2 at2 (Bytes.length buf2))
           | otherwise ->
             case takeBytes s buf1 at1 (size + 2) of
               Err f -> Err f
               Ok (chunk, buf2, at2) ->
                 if byteAt chunk size != 13 or byteAt chunk (size + 1) != 10
                   then refuse 400 "a chunk is not followed by a line end"
-                  else chunks cfg s buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (total + size)
+                  else chunks cfg s buf2 at2 (V.pushBack parts (Bytes.slice chunk 0 size)) (total + size)
 
 -- The trailer's fields, each a header line as a head's are, to the blank
 -- line that ends them, and where the reader is then. They are checked, and
@@ -496,12 +498,12 @@ trailer cfg s buf at seen =
   case line s buf at at 4096 of
     Err f -> Err f
     Ok (l, buf1, at1)
-      | bytesLength l == 0 -> Ok (buf1, at1)
-      | seen + bytesLength l > cfg.maxHead -> refuse 431 "the trailer is too large"
+      | Bytes.length l == 0 -> Ok (buf1, at1)
+      | seen + Bytes.length l > cfg.maxHead -> refuse 431 "the trailer is too large"
       | otherwise ->
         case headerOf (bytesToString l) of
           Err f -> Err f
-          Ok h -> trailer cfg s buf1 at1 (seen + bytesLength l)
+          Ok h -> trailer cfg s buf1 at1 (seen + Bytes.length l)
 
 -- A chunk's size line, RFC 9112's `chunk-size *( BWS ";" BWS ext-name [ BWS
 -- "=" BWS ext-val ] )`: its size, of at most fifteen hexadecimal digits, or
@@ -520,25 +522,25 @@ chunkSize b
 @terminating
 hexRun : Array UInt8 -> Int -> Int
 hexRun b i
-  | i < bytesLength b and hexValue (byteAt b i) >= 0 = hexRun b (i + 1)
+  | i < Bytes.length b and hexValue (byteAt b i) >= 0 = hexRun b (i + 1)
   | otherwise = i
 
 @terminating
 extensionsFrom : Array UInt8 -> Int -> Bool
 extensionsFrom b i
-  | i >= bytesLength b = True
+  | i >= Bytes.length b = True
   | otherwise =
     let j = spaces b i
-    in if j >= bytesLength b or byteAt b j != 59
+    in if j >= Bytes.length b or byteAt b j != 59
       then False
       else let k = spaces b (j + 1)
                t = tokenEnd b k
            in if t == k
              then False
              else let m = spaces b t
-                  in if m < bytesLength b and byteAt b m == 61
+                  in if m < Bytes.length b and byteAt b m == 61
                     then let v = spaces b (m + 1)
-                         in if v < bytesLength b and byteAt b v == 34
+                         in if v < Bytes.length b and byteAt b v == 34
                            then (case quotedEnd b (v + 1) of
                              Just e -> extensionsFrom b e
                              Nothing -> False)
@@ -550,27 +552,27 @@ extensionsFrom b i
 @terminating
 spaces : Array UInt8 -> Int -> Int
 spaces b i
-  | i < bytesLength b and (byteAt b i == 32 or byteAt b i == 9) = spaces b (i + 1)
+  | i < Bytes.length b and (byteAt b i == 32 or byteAt b i == 9) = spaces b (i + 1)
   | otherwise = i
 
 -- Past a token's characters from `i`.
 @terminating
 tokenEnd : Array UInt8 -> Int -> Int
 tokenEnd b i
-  | i < bytesLength b and tokenByte (byteAt b i) = tokenEnd b (i + 1)
+  | i < Bytes.length b and tokenByte (byteAt b i) = tokenEnd b (i + 1)
   | otherwise = i
 
 -- Past the end of a quoted string whose opening quote is before `i`.
 @terminating
 quotedEnd : Array UInt8 -> Int -> Maybe Int
 quotedEnd b i
-  | i >= bytesLength b = Nothing
+  | i >= Bytes.length b = Nothing
   | otherwise =
     let c = byteAt b i
     in if c == 34
       then Just (i + 1)
       else if c == 92
-        then (if i + 1 < bytesLength b and quotable (byteAt b (i + 1))
+        then (if i + 1 < Bytes.length b and quotable (byteAt b (i + 1))
           then quotedEnd b (i + 2)
           else Nothing)
         else if c == 9 or c == 32 or c == 33 or (c >= 35 and c <= 91) or (c >= 93 and c <= 126) or c >= 128
@@ -826,11 +828,11 @@ bodyOf
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 bodyOf cfg s framing rest =
   case framing of
-    Framing.NoBody -> Ok (bytesEmpty, rest)
+    Framing.NoBody -> Ok (Bytes.empty, rest)
     Framing.Length n ->
       (case takeBytes s rest 0 n of
         Err f -> Err f
-        Ok (body, buf, at) -> Ok (body, bytesSlice buf at (bytesLength buf)))
+        Ok (body, buf, at) -> Ok (body, Bytes.slice buf at (Bytes.length buf)))
     Framing.Chunks -> readChunked cfg s rest
 
 -- --- writing a response ------------------------------------------------------
@@ -876,13 +878,13 @@ writeResponse s method old r keep =
   in case responseBody resp of
     Body.Fixed b ->
       let sized =
-            if noBody then V.empty else V.singleton ("Content-Length", showInt (bytesLength b))
+            if noBody then V.empty else V.singleton ("Content-Length", showInt (Bytes.length b))
           head =
             start ++ headLines (V.append (V.append own sized) (V.singleton (connectionHeader keep))) ++ "\r\n"
       in (case Net.writeText s head of
         Err why -> Err why
         Ok v ->
-          if bodiless or bytesLength b == 0
+          if bodiless or Bytes.length b == 0
             then Ok keep
             else case Net.write s b of
               Err why -> Err why
@@ -923,9 +925,9 @@ writeChunks s next keep =
         Err why -> Err why
         Ok v -> Ok keep)
     Just chunk ->
-      if bytesLength chunk == 0
+      if Bytes.length chunk == 0
         then writeChunks s next keep
-        else case Net.writeText s (hexText (bytesLength chunk) ++ "\r\n") of
+        else case Net.writeText s (hexText (Bytes.length chunk) ++ "\r\n") of
           Err why -> Err why
           Ok v ->
             case Net.write s chunk of
@@ -941,7 +943,7 @@ writeRaw s next =
   case next () of
     Nothing -> Ok ()
     Just chunk ->
-      if bytesLength chunk == 0
+      if Bytes.length chunk == 0
         then writeRaw s next
         else case Net.write s chunk of
           Err why -> Err why
@@ -1017,9 +1019,9 @@ answered
   -> Channel Event
   -> Bool ! Runtime
 answered cfg s peer h events =
-  handle requests cfg s peer h events bytesEmpty with
+  handle requests cfg s peer h events Bytes.empty with
     return x -> True
-    abort m k -> let w = putErr ("a connection was given up: " ++ m ++ "\n") in False
+    abort m k -> let w = writeError ("a connection was given up: " ++ m ++ "\n") in False
 
 @terminating
 requests
@@ -1064,4 +1066,5 @@ lingerFor s left stopAt
   | otherwise =
     case Net.read s 65536 of
       Err why -> ()
-      Ok more -> if bytesLength more == 0 then () else lingerFor s (left - bytesLength more) stopAt
+      Ok more ->
+        if Bytes.length more == 0 then () else lingerFor s (left - Bytes.length more) stopAt

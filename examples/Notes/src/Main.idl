@@ -29,7 +29,8 @@ use Trellis.*
 use Trellis.Router as Router
 use Std.Json as J
 use Std.Json (Json)
-use Std.Stm (newTVarIO, atomically, readTVar, writeTVar, readTVarIO)
+use Std.Stm as Stm
+use Std.Stm (atomically)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
@@ -72,24 +73,24 @@ withStore
 withStore db h req =
   handle h req with
     return x -> x
-    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (readTVar db)))
+    allNotes u k -> k (atomically (\(v : ()) -> Db.notes (Stm.read db)))
     addNote words k -> k (atomically (\(v : ()) -> adding db words))
     findNote id k ->
-      k (atomically (\(v : ()) -> db |> readTVar |> Db.notes |> V.find (\(n : Note) -> n.id == id)))
+      k (atomically (\(v : ()) -> db |> Stm.read |> Db.notes |> V.find (\(n : Note) -> n.id == id)))
     removeNote id k -> k (atomically (\(v : ()) -> removing db id))
 
 adding : TVar Db -> String -> Note ! Stm
 adding db words =
-  let d = readTVar db
+  let d = Stm.read db
       note = Note { id = d.next, text = words }
-      u = writeTVar db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
+      u = Stm.write db (Db { next = d.next + 1, notes = V.pushBack d.notes note })
   in note
 
 removing : TVar Db -> Int -> Bool ! Stm
 removing db id =
-  let d = readTVar db
+  let d = Stm.read db
       kept = V.filter (\(n : Note) -> n.id != id) d.notes
-      u = writeTVar db (Db { next = d.next, notes = kept })
+      u = Stm.write db (Db { next = d.next, notes = kept })
   in V.len kept != V.len d.notes
 
 -- --- the handlers --------------------------------------------------------------
@@ -130,10 +131,10 @@ counting
   -> (Request -> Response ! {Thread, Div | e})
   -> Request
   -> Response ! {Thread, Div | e}
-counting hits h req = let u = atomically (\(v : ()) -> writeTVar hits (readTVar hits + 1)) in h req
+counting hits h req = let u = atomically (\(v : ()) -> Stm.write hits (Stm.read hits + 1)) in h req
 
 stats : TVar Int -> Request -> Response ! {Thread, Div | e}
-stats hits r = json 200 (J.jObject (V.singleton ("requests", J.jInt (readTVarIO hits))))
+stats hits r = json 200 (J.jObject (V.singleton ("requests", J.jInt (Stm.readNow hits))))
 
 -- --- the application -----------------------------------------------------------
 
@@ -175,11 +176,11 @@ app db hits public =
 
 main : () -> () ! Eff
 main u =
-  let db = newTVarIO (Db { next = 1, notes = V.empty })
-      hits = newTVarIO 0
+  let db = Stm.newNow (Db { next = 1, notes = V.empty })
+      hits = Stm.newNow 0
       port = M.withDefault 8080 (M.andThen S.toInt (getEnv "PORT"))
   in case serve (withPort port defaults) (app db hits "public") of
-    Err why -> putStrLn ("cannot serve: " ++ why)
+    Err why -> println ("cannot serve: " ++ why)
     Ok v -> ()
 
 -- --- tests ---------------------------------------------------------------------
@@ -192,12 +193,12 @@ posting body =
   withBody body (withRequestHeader "Content-Type" "application/json" (request "POST" "/api/notes"))
 
 fresh : () -> TVar Db ! Eff
-fresh u = newTVarIO (Db { next = 1, notes = V.empty })
+fresh u = Stm.newNow (Db { next = 1, notes = V.empty })
 
 @test
 notesAreAddedFoundAndRemoved : () -> () ! Eff
 notesAreAddedFoundAndRemoved u =
-  let h = app (fresh ()) (newTVarIO 0) "public"
+  let h = app (fresh ()) (Stm.newNow 0) "public"
       a =
         assertEq (call h (posting "{\"text\": \"milk\"}")) (201, "{\"id\":1,\"text\":\"milk\"}") "added"
       b =
@@ -208,7 +209,7 @@ notesAreAddedFoundAndRemoved u =
 @test
 aBadNoteIsAnsweredWithWhy : () -> () ! Eff
 aBadNoteIsAnsweredWithWhy u =
-  let h = app (fresh ()) (newTVarIO 0) "public"
+  let h = app (fresh ()) (Stm.newNow 0) "public"
       a = assertEq (fst (call h (posting "{\"text\": 5}"))) 422 "not text"
       b = assertEq (fst (call h (posting "{"))) 400 "not JSON"
   in assertEq (fst (call h (request "PUT" "/api/notes/1"))) 405 "no such method"
@@ -216,7 +217,7 @@ aBadNoteIsAnsweredWithWhy u =
 @test
 theApiIsDocumented : () -> () ! Eff
 theApiIsDocumented u =
-  let h = app (fresh ()) (newTVarIO 0) "public"
+  let h = app (fresh ()) (Stm.newNow 0) "public"
       (code, body) = call h (request "GET" "/openapi.json")
       doc = M.withDefault (J.jNull ()) (Std.Result.toMaybe (J.parse body))
       schemas = M.andThen (J.get "schemas") (J.get "components" doc)
@@ -233,7 +234,7 @@ theApiIsDocumented u =
 @test
 requestsAreCounted : () -> () ! Eff
 requestsAreCounted u =
-  let hits = newTVarIO 0
+  let hits = Stm.newNow 0
       h = app (fresh ()) hits "public"
       a = call h (request "GET" "/api/notes")
       b = call h (request "GET" "/api/notes")

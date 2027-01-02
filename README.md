@@ -27,7 +27,7 @@ main u =
           get "/*" (serveDir "public")
         ])
   in case serve defaults (logRequests (securityHeaders (recover app))) of
-    Err why -> putStrLn ("cannot serve: " ++ why)
+    Err why -> println ("cannot serve: " ++ why)
     Ok v -> ()
 ```
 

@@ -21,7 +21,8 @@ use Std.Maybe as M
 use Std.Bool (not)
 use Std.Num.Int (max)
 use Std.Tuple (fst, snd)
-use Std.Bytes (stringToBytes, bytesToString, bytesEmpty)
+use Std.Bytes as Bytes
+use Std.Bytes (stringToBytes, bytesToString)
 use Trellis.Url as Url
 use Trellis.Url (allBytes, isToken)
 
@@ -86,7 +87,7 @@ json status body = respond status "application/json" (J.render body)
 -- A status and nothing else: `status 204`.
 @pub
 status : Int -> Response
-status code = Response { status = code, headers = V.empty, body = Body.Fixed bytesEmpty }
+status code = Response { status = code, headers = V.empty, body = Body.Fixed Bytes.empty }
 
 -- `302 Found`, to `location`.
 @pub
@@ -152,7 +153,7 @@ responseBytes : Response -> Array UInt8
 responseBytes r =
   case r.body of
     Body.Fixed b -> b
-    Body.Chunked next -> bytesEmpty
+    Body.Chunked next -> Bytes.empty
 
 -- A fixed body as text.
 @pub

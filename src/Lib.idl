@@ -10,7 +10,7 @@
 --   main u =
 --     let app = router (V.fromList #[get "/hello/:name" hello]) in
 --     case serve defaults (logRequests (securityHeaders (recover app))) of
---       Err why -> putStrLn ("cannot serve: " ++ why)
+--       Err why -> println ("cannot serve: " ++ why)
 --       Ok v -> ()
 --
 -- A handler is `Request -> Response ! e`: whatever effects it performs, its
